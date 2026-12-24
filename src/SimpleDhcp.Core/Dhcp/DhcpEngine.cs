@@ -13,7 +13,8 @@ public sealed class DhcpEngine
 {
     private const int ClientPort = 68, MaxHostName = 63;
     private const byte OptSubnetMask = 1, OptRouter = 3, OptDns = 6, OptHostName = 12, OptRequestedIp = 50,
-        OptLeaseTime = 51, OptServerId = 54, OptRenewalTime = 58, OptRebindingTime = 59;
+        OptLeaseTime = 51, OptServerId = 54, OptRenewalTime = 58, OptRebindingTime = 59,
+        OptBootServer = 66, OptBootFile = 67;
     private static readonly TimeSpan OfferTime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan DeclineTime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromMilliseconds(500);
@@ -254,6 +255,14 @@ public sealed class DhcpEngine
         }
         if (_config.SendGateway) reply.Options[OptRouter] = _config.ServerAddress.GetAddressBytes();
         if (_config.DnsServers.Count > 0) reply.Options[OptDns] = _config.DnsServers.SelectMany(d => d.GetAddressBytes()).ToArray();
+        if (_config.BootFile is { } bootFile)
+        {
+            reply.SiAddr = _config.ServerAddress;
+            reply.Options[OptBootServer] = Encoding.ASCII.GetBytes(_config.ServerAddress.ToString());
+            reply.Options[OptBootFile] = Encoding.ASCII.GetBytes(bootFile);
+            // 옛 부트로더는 옵션 67 대신 file 필드를 읽는다
+            reply.BootFile = bootFile;
+        }
 
         var target = IPAddress.Any.Equals(request.CiAddr) ? IPAddress.Broadcast : request.CiAddr;
         return new(reply, new IPEndPoint(target, ClientPort), leaseEvent);

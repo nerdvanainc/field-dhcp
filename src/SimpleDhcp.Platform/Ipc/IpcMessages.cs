@@ -29,7 +29,7 @@ internal sealed record LeaseDto(string Mac, string Address, string? HostName, Da
 internal sealed record StartCommand(
     int Id, string AdapterId, string ServerAddress, int PrefixLength, string PoolFirst, string PoolLast, int LeaseSeconds,
     bool SendGateway, string[] Dns, ReservationDto[] Reservations, LeaseDto[] Leases,
-    bool AllowUnverified, bool AllowConnectedNetwork) : IpcCommand(Id);
+    bool AllowUnverified, bool AllowConnectedNetwork, string? BootFile = null) : IpcCommand(Id);
 internal sealed record StopCommand(int Id) : IpcCommand(Id);
 internal sealed record SetReservationsCommand(int Id, ReservationDto[] Reservations) : IpcCommand(Id);
 internal sealed record RestoreCommand(int Id) : IpcCommand(Id);
@@ -51,7 +51,7 @@ internal sealed class IpcProtocolException(string message, Exception? inner = nu
 internal static class IpcConvert
 {
     public const int MaxReservations = 256, MaxLeases = 256;
-    private const int MaxDns = 8, MaxAdapterId = 256, MaxHostName = 63;
+    private const int MaxDns = 8, MaxAdapterId = 256, MaxHostName = 63, MaxBootFile = 512;
 
     public static StartCommand ToCommand(int id, SessionRequest request)
     {
@@ -61,7 +61,7 @@ internal static class IpcConvert
         var command = new StartCommand(id, request.AdapterId, config.ServerAddress.ToString(), config.PrefixLength,
             config.PoolFirst.ToString(), config.PoolLast.ToString(), (int)Math.Min(config.LeaseTime.TotalSeconds, int.MaxValue),
             config.SendGateway, config.DnsServers.Select(d => d.ToString()).ToArray(), ToDto(config.Reservations), leases,
-            request.AllowUnverified, request.AllowConnectedNetwork);
+            request.AllowUnverified, request.AllowConnectedNetwork, config.BootFile);
         while (command.Leases.Length > 0 && LineChannel.Serialize(command).Length >= LineChannel.MaxMessage)
             command = command with { Leases = command.Leases[..(command.Leases.Length * 3 / 4)] };
         return command;
@@ -74,8 +74,11 @@ internal static class IpcConvert
         Require(c.LeaseSeconds >= 0, "leaseSeconds");
         Require(c.Dns.Length <= MaxDns, "dns");
         Require(c.Leases.Length <= MaxLeases, "leases");
+        // 내용은 다른 설정처럼 DhcpConfigRules가 판정한다. 여기서는 크기만 막는다
+        Require(c.BootFile is null || c.BootFile.Length <= MaxBootFile, "bootFile");
         var config = new DhcpServerConfig(Address(c.ServerAddress), c.PrefixLength, Address(c.PoolFirst), Address(c.PoolLast),
-            TimeSpan.FromSeconds(c.LeaseSeconds), c.SendGateway, c.Dns.Select(Address).ToArray(), ToMap(c.Reservations));
+            TimeSpan.FromSeconds(c.LeaseSeconds), c.SendGateway, c.Dns.Select(Address).ToArray(), ToMap(c.Reservations))
+            { BootFile = c.BootFile };
         return new SessionRequest(c.AdapterId, config, c.Leases.Select(FromDto).ToArray(), c.AllowUnverified, c.AllowConnectedNetwork);
     }
 

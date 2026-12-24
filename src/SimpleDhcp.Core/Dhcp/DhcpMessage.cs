@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Text;
 
 namespace SimpleDhcp.Core.Dhcp;
 
@@ -19,6 +20,9 @@ public sealed class DhcpMessage
     public IPAddress SiAddr { get; set; } = IPAddress.Any;
     public IPAddress GiAddr { get; set; } = IPAddress.Any;
     public MacAddress ClientMac { get; set; }
+
+    /// <summary>file 필드(부팅 파일 이름). 비었거나 옵션 52로 옵션을 담았으면 null. 보낼 때는 127바이트까지만 쓴다.</summary>
+    public string? BootFile { get; set; }
 
     /// <summary>옵션 코드별 값. 53은 <see cref="Type"/>이 맡는다.</summary>
     public IDictionary<byte, byte[]> Options { get; } = new Dictionary<byte, byte[]>();
@@ -59,10 +63,18 @@ public sealed class DhcpMessage
             SiAddr = new IPAddress(data.Slice(20, 4)),
             GiAddr = new IPAddress(data.Slice(24, 4)),
             ClientMac = MacAddress.FromBytes(data.Slice(28, 6)),
+            BootFile = (overload & 1) != 0 ? null : ReadText(data[FileOffset..CookieOffset]),
         };
         foreach (var (code, value) in options) result.Options[code] = value.ToArray();
         message = result;
         return true;
+    }
+
+    private static string? ReadText(ReadOnlySpan<byte> field)
+    {
+        var end = field.IndexOf((byte)0);
+        if (end >= 0) field = field[..end];
+        return field.IsEmpty ? null : Encoding.Latin1.GetString(field);
     }
 
     /// <summary>옵션 영역 하나를 읽는다. 길이가 영역을 넘으면 false. 같은 코드는 이어 붙인다(RFC 3396).</summary>
@@ -120,6 +132,11 @@ public sealed class DhcpMessage
         BinaryPrimitives.WriteUInt32BigEndian(span[20..], Ipv4.ToUInt(SiAddr));
         BinaryPrimitives.WriteUInt32BigEndian(span[24..], Ipv4.ToUInt(GiAddr));
         for (var i = 0; i < 6; i++) data[28 + i] = (byte)(ClientMac.Value >> (40 - 8 * i));
+        if (BootFile is { } file)
+        {
+            var bytes = Encoding.Latin1.GetBytes(file);
+            bytes.AsSpan(0, Math.Min(bytes.Length, CookieOffset - FileOffset - 1)).CopyTo(span[FileOffset..]);
+        }
         BinaryPrimitives.WriteUInt32BigEndian(span[CookieOffset..], MagicCookie);
         body.CopyTo(data, OptionsOffset);
         return data;
