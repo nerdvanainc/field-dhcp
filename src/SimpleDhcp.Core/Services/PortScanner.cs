@@ -112,6 +112,7 @@ public sealed class PortScanner
             try
             {
                 using var socket = new Socket(end.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+                DisableSynRetry(socket);
                 using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel))
                 {
                     limit.CancelAfter(connectTimeout);
@@ -135,6 +136,18 @@ public sealed class PortScanner
                 return null;
             }
         }
+    }
+
+    /// <summary>
+    /// Windows는 거절당해도 SYN을 다시 보내 닫힌 포트마다 약 2초가 걸린다. 재전송을 꺼서 바로 알게 한다.
+    /// </summary>
+    private static void DisableSynRetry(Socket socket)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        const int SioTcpInitialRto = unchecked((int)0x98000011);
+        // TCP_INITIAL_RTO_PARAMETERS { USHORT Rtt = 0xFFFF(기본값); UCHAR MaxSynRetransmissions = 0xFE(재전송 안 함) }
+        try { socket.IOControl(SioTcpInitialRto, [0xFF, 0xFF, 0xFE, 0], null); }
+        catch (SocketException) { /* 지원하지 않으면 느릴 뿐이다 */ }
     }
 
     // 장비가 아니라 이 PC의 사정으로 접속을 시작하지 못한 경우

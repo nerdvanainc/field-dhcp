@@ -201,4 +201,20 @@ public class PortScannerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new PortScanner(0, TimeSpan.FromSeconds(1)));
         Assert.Throws<ArgumentOutOfRangeException>(() => new PortScanner(1, TimeSpan.Zero));
     }
+
+    [Fact]
+    public async Task 거절된_포트는_접속_제한_시간을_다_쓰지_않는다()
+    {
+        // 열었다 닫은 포트라 접속이 거절된다
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var found = await new PortScanner(1, TimeSpan.FromSeconds(10)).ScanAsync(IPAddress.Loopback, [port], null, null, default);
+
+        Assert.Empty(found);
+        Assert.True(watch.ElapsedMilliseconds < 1000, $"{watch.ElapsedMilliseconds} ms");
+    }
 }

@@ -27,7 +27,9 @@ public static class KnownPorts
     };
 
     /// <summary>산업용 장비나 프린터가 쓰는 포트. 받은 자료를 명령이나 인쇄물로 처리할 수 있어 아무것도 보내지 않는다.</summary>
-    public static bool IsPassiveOnly(int port) => port is 102 or 502 or 4840 or 9100 or 44818;
+    public static bool IsPassiveOnly(int port) => port is 102 or 502 or 4840 or 9100 or 44818
+        // 전체 확인에서만 만나는 포트: LPD, IEC 104, MELSEC, FINS, 프린터 보조, DNP3
+        or 515 or 2404 or 5007 or 9600 or (>= 9101 and <= 9103) or 20000;
 
     /// <summary>"22,80,8000-8010" 형식을 읽는다. 결과는 중복 없이 포트 순이며, 실패하면 빈 목록이다.</summary>
     public static bool TryParseList(string text, out IReadOnlyList<int> ports)
