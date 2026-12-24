@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SimpleDhcp.Core/SimpleDhcp.Core.csproj" />
+    <Project Path="src/SimpleDhcp.Platform/SimpleDhcp.Platform.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SimpleDhcp.Core.Tests/SimpleDhcp.Core.Tests.csproj" />
+    <Project Path="tests/SimpleDhcp.Platform.Tests/SimpleDhcp.Platform.Tests.csproj" />
+  </Folder>
+</Solution>

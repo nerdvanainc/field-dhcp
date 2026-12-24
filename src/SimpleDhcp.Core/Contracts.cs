@@ -1,0 +1,19 @@
+using System.Net;
+
+namespace SimpleDhcp.Core;
+
+/// <summary>어댑터의 IPv4 주소가 정해진 방법.</summary>
+public enum AddressOrigin { None, Static, Dhcp, LinkLocal }
+
+/// <summary>네트워크 어댑터 하나. 주소가 없으면 Address는 null이고 PrefixLength는 0이다.</summary>
+public sealed record AdapterInfo(
+    string Id, string Name, string Description, int Index, MacAddress Mac, bool IsUp, bool IsWired, bool IsVirtual,
+    bool HasGateway, AddressOrigin Origin, IPAddress? Address, int PrefixLength);
+
+/// <summary>DHCP 서버 설정. 범위의 양 끝 주소를 포함한다.</summary>
+public sealed record DhcpServerConfig(
+    IPAddress ServerAddress, int PrefixLength, IPAddress PoolFirst, IPAddress PoolLast, TimeSpan LeaseTime,
+    bool SendGateway, IReadOnlyList<IPAddress> DnsServers, IReadOnlyDictionary<MacAddress, IPAddress> Reservations);
+
+/// <summary>장비에 준 IP. 만료된 뒤에도 같은 IP를 다시 주기 위해 기억한다.</summary>
+public sealed record Lease(MacAddress Mac, IPAddress Address, string? HostName, DateTimeOffset GrantedAt, DateTimeOffset ExpiresAt);

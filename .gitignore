@@ -4,3 +4,5 @@ dist/
 *.user
 .vs/
 debug.log
+.superpowers/
+.claude/worktrees/
