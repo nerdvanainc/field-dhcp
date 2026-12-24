@@ -38,8 +38,8 @@ public class KnownPortsTests
     public void 포트로_추정한다(int port, ServiceKind kind) => Assert.Equal(kind, KnownPorts.Guess(port));
 
     [Fact]
-    public void 자료를_보내지_않는_포트는_다섯_개다()
-        => Assert.Equal([102, 502, 4840, 9100, 44818], Enumerable.Range(1, 65535).Where(KnownPorts.IsPassiveOnly));
+    public void 자료를_보내지_않는_포트_목록()
+        => Assert.Equal([102, 502, 515, 2404, 4840, 5007, 9100, 9101, 9102, 9103, 9600, 20000, 44818], Enumerable.Range(1, 65535).Where(KnownPorts.IsPassiveOnly));
 
     [Theory]
     [InlineData("22", new[] { 22 })]

@@ -65,7 +65,7 @@ public class PortScannerTests
 
     [Fact]
     public void 접속만_하는_기본_포트()
-        => Assert.Equal([102, 443, 502, 4840, 8443, 9100, 44818], Enumerable.Range(1, 65535).Where(Scanner().ConnectOnly));
+        => Assert.Equal([102, 443, 502, 515, 2404, 4840, 5007, 8443, 9100, 9101, 9102, 9103, 9600, 20000, 44818], Enumerable.Range(1, 65535).Where(Scanner().ConnectOnly));
 
     [Fact]
     public async Task 닫힌_포트는_빼고_포트_순으로_정렬한다()
