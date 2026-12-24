@@ -1,3 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup><InternalsVisibleTo Include="SimpleDhcp.Core.Tests" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Resources\vendors.txt.gz" LogicalName="vendors.txt.gz" /></ItemGroup>
 </Project>
