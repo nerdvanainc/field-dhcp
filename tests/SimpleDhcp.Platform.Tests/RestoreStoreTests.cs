@@ -134,3 +134,23 @@ public sealed class RestoreStoreTests : IDisposable
         Assert.Equal("S-1-5-32-544", security.GetOwner(typeof(SecurityIdentifier))!.Value);
     }
 }
+
+public sealed class RestoreLockTests : IDisposable
+{
+    private readonly TempDir _dir = new();
+    public void Dispose() => _dir.Dispose();
+
+    [Fact]
+    public void 잠금은_한_번에_하나만_얻는다()
+    {
+        var store = new RestoreStore(_dir.File("restore.json"));
+        using (var first = store.TryLock())
+        {
+            Assert.NotNull(first);
+            Assert.Null(new RestoreStore(_dir.File("restore.json")).TryLock());
+        }
+        using var again = store.TryLock();
+        Assert.NotNull(again);
+        Assert.False(store.Exists);
+    }
+}

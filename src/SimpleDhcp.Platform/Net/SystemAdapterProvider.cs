@@ -82,7 +82,10 @@ internal sealed class SystemAdapterProvider : IAdapterProvider
                     nic.OperationalStatus == OperationalStatus.Up,
                     AdapterRules.IsWired(nic.NetworkInterfaceType, wireless, nic.Description),
                     AdapterRules.IsVirtual(nic.Name, nic.Description, hasGateway, hardware),
-                    hasGateway, origin, address, length));
+                    hasGateway, origin, address, length)
+                {
+                    Addresses = addresses.Select(a => a.Item1).ToArray(),
+                });
             }
             catch (Exception e) when (e is NetworkInformationException or PlatformNotSupportedException)
             {

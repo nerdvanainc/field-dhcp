@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 화면 없이 서버를 시험하는 개발용 도구. 배포하지 않는다 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\..\src\SimpleDhcp.Platform\SimpleDhcp.Platform.csproj" /></ItemGroup>
+</Project>

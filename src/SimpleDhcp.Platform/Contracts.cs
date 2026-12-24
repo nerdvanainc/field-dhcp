@@ -64,6 +64,18 @@ public sealed class AddressAlreadyPresentException(IPAddress address)
 public sealed class AddressConflictException(IPAddress address)
     : InvalidOperationException($"Duplicate address detected: {address}");
 
+/// <summary>복원 파일. 시험에서 실패를 흉내 낼 수 있게 인터페이스로 둔다.</summary>
+public interface IRestoreStore
+{
+    string FilePath { get; }
+    bool Exists { get; }
+    SavedAddress? Load();
+    void Save(SavedAddress saved);
+    void Delete();
+    /// <summary>다른 프로세스가 서버를 돌리고 있으면 null.</summary>
+    IDisposable? TryLock();
+}
+
 public interface IFirewall
 {
     /// <summary>반환값은 사용자에게 보일 안내(Linux의 허용 명령). 없으면 null.</summary>

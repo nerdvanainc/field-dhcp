@@ -8,7 +8,13 @@ public enum AddressOrigin { None, Static, Dhcp, LinkLocal }
 /// <summary>네트워크 어댑터 하나. 주소가 없으면 Address는 null이고 PrefixLength는 0이다.</summary>
 public sealed record AdapterInfo(
     string Id, string Name, string Description, int Index, MacAddress Mac, bool IsUp, bool IsWired, bool IsVirtual,
-    bool HasGateway, AddressOrigin Origin, IPAddress? Address, int PrefixLength);
+    bool HasGateway, AddressOrigin Origin, IPAddress? Address, int PrefixLength)
+{
+    /// <summary>어댑터의 모든 IPv4 주소. Address는 그중 대표 하나다.</summary>
+    public IReadOnlyList<IPAddress> Addresses { get; init; } = [];
+
+    public bool HasAddress(IPAddress address) => address.Equals(Address) || Addresses.Contains(address);
+}
 
 /// <summary>DHCP 서버 설정. 범위의 양 끝 주소를 포함한다.</summary>
 public sealed record DhcpServerConfig(

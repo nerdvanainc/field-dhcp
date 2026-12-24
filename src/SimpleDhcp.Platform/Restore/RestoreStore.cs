@@ -20,7 +20,7 @@ internal sealed partial class RestoreContext : JsonSerializerContext;
 /// <summary>
 /// 복원 파일. 관리자/root 프로세스가 읽으므로 내용을 믿지 않고 모든 값을 검증한다.
 /// </summary>
-public sealed partial class RestoreStore
+public sealed partial class RestoreStore : IRestoreStore
 {
     private const int MaxBytes = 16 * 1024, MaxAddresses = 16, MaxName = 256, Version = 1;
 
@@ -36,6 +36,24 @@ public sealed partial class RestoreStore
 
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,14}\z")]
     private static partial Regex DeviceName();
+
+    public string FilePath => _path;
+
+    /// <summary>
+    /// 서버를 둘 띄우면 뒤의 것이 앞의 것의 복원 파일을 "남은 것"으로 보고 주소를 지운다. 잠금 파일로 막는다.
+    /// </summary>
+    public IDisposable? TryLock()
+    {
+        PrepareDirectory(Path.GetDirectoryName(_path)!);
+        try
+        {
+            return new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>링크나 읽을 수 없는 것이 그 자리에 있어도 true다.</summary>
     public bool Exists => File.Exists(_path) || new FileInfo(_path).LinkTarget is not null;

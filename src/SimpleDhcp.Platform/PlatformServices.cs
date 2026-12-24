@@ -9,10 +9,42 @@ public static class PlatformServices
 {
     private const int ServerPort = 67, ClientPort = 68;
     private static readonly TimeSpan OtherServerWait = TimeSpan.FromSeconds(3);
+    // Linux의 pkexec는 암호를 입력하는 시간이 필요하다
+    private static readonly TimeSpan HelperConnectTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan HelperStopTimeout = TimeSpan.FromSeconds(15);
 
     public static string DefaultRestorePath => OperatingSystem.IsWindows()
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SimpleDhcp", "restore.json")
         : "/var/lib/simple-dhcp/restore.json";
+
+    /// <summary>같은 프로세스에서 쓰는 서버. 이미 관리자/root여야 한다.</summary>
+    public static ServerSession CreateServerSession()
+    {
+        var runner = CreateCommandRunner();
+        return new ServerSession(new SessionDependencies(
+            CreateAdapterProvider(), CreateAddressConfigurator(runner), CreateFirewall(runner),
+            CreateOtherServerDetector(runner), CreatePortOwner(), CreateRestoreStore(),
+            CreateTransport, CreateArpProbe, TimeProvider.System));
+    }
+
+    /// <summary>
+    /// 화면이 쓰는 클라이언트. 처음 시작할 때 이 프로그램을 --helper로 권한을 올려 띄운다.
+    /// 프로그램의 시작점은 --helper를 <see cref="HelperHost.RunAsync(string[], HelperOptions?)"/>로 넘겨야 한다.
+    /// </summary>
+    public static IServerControl CreateServerControl(HelperLaunchMethod method = HelperLaunchMethod.Elevate)
+    {
+        // sudo로 띄우면 PKEXEC_UID가 없어 현재 사용자를 인자로 넘긴다
+        string[] extra = method == HelperLaunchMethod.Sudo && OperatingSystem.IsLinux()
+            ? ["--uid", GetUserId().ToString(System.Globalization.CultureInfo.InvariantCulture)] : [];
+        var connector = new HelperConnector(() => IpcEndpoint.Listen(), args => ElevatedProcess.Start(method, args),
+            HelperConnectTimeout, TimeProvider.System, extra);
+        var store = CreateRestoreStore();
+        return new RemoteServerControl(connector.ConnectAsync, () => store.Exists, store.FilePath, TimeProvider.System,
+            HelperStopTimeout);
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "getuid")]
+    private static extern uint GetUserId();
 
     public static ICommandRunner CreateCommandRunner() => new CommandRunner();
 

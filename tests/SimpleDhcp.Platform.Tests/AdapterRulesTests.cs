@@ -68,6 +68,7 @@ public class AdapterRulesTests
         {
             Assert.NotEmpty(a.Id);
             Assert.Equal(a.Address is null, a.Origin == AddressOrigin.None);
+            if (a.Address is not null) Assert.Contains(a.Address, a.Addresses);
         }
     }
 }
