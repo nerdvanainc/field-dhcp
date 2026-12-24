@@ -1,0 +1,148 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDhcp.App.ViewModels"
+        x:Class="SimpleDhcp.App.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="{Binding L.AppName}"
+        Icon="avares://SimpleDhcp/Assets/icon.ico"
+        Width="640" Height="600" MinWidth="520" MinHeight="360">
+    <Window.DataTemplates>
+        <DataTemplate DataType="vm:DeviceCardViewModel">
+            <Border x:Name="Card" Classes="card" Classes.offline="{Binding IsOffline}">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="{Binding L.MenuPing}" Click="Ping_Click"/>
+                        <MenuItem Header="{Binding L.MenuCopyIp}" Click="CopyIp_Click"/>
+                        <MenuItem Header="{Binding L.MenuCopyMac}" Click="CopyMac_Click"/>
+                        <MenuItem Header="{Binding L.MenuCopyHost}" IsVisible="{Binding HasHostName}" Click="CopyHost_Click"/>
+                        <MenuItem Header="{Binding L.MenuAlias}" Click="EditAlias_Click"/>
+                        <MenuItem Header="{Binding L.MenuRecheck}" IsEnabled="{Binding CanRecheck}" Click="Recheck_Click"/>
+                        <MenuItem Header="{Binding ReserveMenuText}" Click="Reserve_Click"/>
+                        <MenuItem Header="{Binding L.MenuForget}" Click="Forget_Click"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <Grid ColumnDefinitions="Auto,*">
+                    <Ellipse Classes="dot" Width="8" Height="8" Margin="0,8,10,0" VerticalAlignment="Top" StrokeThickness="1.5"/>
+                    <StackPanel Grid.Column="1" Spacing="3">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="26">
+                            <Button x:Name="IpButton" Classes="flat ip" Content="{Binding IpText}" ToolTip.Tip="{Binding L.CopyHint}"
+                                    Cursor="Hand" VerticalAlignment="Center" Click="CopyIp_Click"/>
+                            <Border Grid.Column="1" Classes="service" Margin="8,0,0,0" IsVisible="{Binding IsReserved}">
+                                <TextBlock Text="{Binding L.Reserved}"/>
+                            </Border>
+                            <Panel x:Name="AliasArea" Grid.Column="2" Margin="10,0,0,0" Background="Transparent" PointerReleased="Alias_PointerReleased">
+                                <TextBlock x:Name="AliasText" Text="{Binding Alias}" IsVisible="{Binding ShowAlias}" VerticalAlignment="Center"
+                                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Alias}"/>
+                                <TextBlock Classes="muted small" Text="{Binding L.AliasAdd}" IsVisible="{Binding ShowAddAlias}"
+                                           VerticalAlignment="Center"/>
+                                <TextBox x:Name="AliasBox" Text="{Binding EditText, Mode=TwoWay}" IsVisible="{Binding IsEditing}"
+                                         MaxLength="500" MinHeight="0" Padding="4,1" PropertyChanged="AliasBox_PropertyChanged"
+                                         KeyDown="AliasBox_KeyDown" LostFocus="AliasBox_LostFocus"/>
+                            </Panel>
+                            <Button x:Name="FullScanButton" Grid.Column="3" Classes="outline" Content="{Binding L.FullScan}"
+                                    Margin="8,0,0,0" VerticalAlignment="Center" IsEnabled="{Binding CanStartFullScan}" Click="FullScan_Click"/>
+                            <Button x:Name="MoreButton" Grid.Column="4" Classes="flat" Content="⋯" Width="28" Margin="4,0,0,0"
+                                    Click="More_Click"/>
+                        </Grid>
+                        <TextBlock Classes="small" Text="{Binding MacLine}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding MacLine}"/>
+                        <TextBlock x:Name="HostText" Classes="small" Text="{Binding HostName}" IsVisible="{Binding HasHostName}"
+                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding HostName}"/>
+                        <TextBlock Classes="muted small" Text="{Binding GrantedText}" TextTrimming="CharacterEllipsis"/>
+                        <ItemsControl ItemsSource="{Binding Services}" IsVisible="{Binding HasServices}" Margin="0,3,0,-4">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ServiceViewModel">
+                                    <Button Classes="chip" Classes.guess="{Binding Guessed}" Content="{Binding Label}"
+                                            ToolTip.Tip="{Binding Tip}" Click="Service_Click"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="18" IsVisible="{Binding HasScanText}">
+                            <TextBlock Classes="muted small" Text="{Binding ScanText}" VerticalAlignment="Center"/>
+                            <ProgressBar Grid.Column="1" Margin="8,0,0,0" MinWidth="60" Height="4" Maximum="100" Value="{Binding FullPercent}"
+                                         IsVisible="{Binding IsFullScanning}" VerticalAlignment="Center"/>
+                            <Button x:Name="CancelScanButton" Grid.Column="2" Classes="outline" Content="{Binding L.Cancel}" Margin="8,0,0,0"
+                                    IsVisible="{Binding IsFullScanning}" Click="CancelScan_Click"/>
+                        </Grid>
+                        <TextBlock Classes="small" Text="{Binding CopiedText}" IsVisible="{Binding HasCopied}" TextWrapping="Wrap"
+                                   Foreground="{StaticResource AccentBrush}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </Window.DataTemplates>
+
+    <Panel>
+        <Grid RowDefinitions="Auto,Auto,*">
+            <Border Background="{StaticResource BgBrush}" BorderBrush="{StaticResource BorderLineBrush}" BorderThickness="0,0,0,1" Padding="14,12,14,8">
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="64,*,Auto">
+                        <TextBlock Classes="muted" Text="{Binding L.Adapter}" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="AdapterBox" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Adapters}"
+                                  SelectedItem="{Binding SelectedAdapter, Mode=TwoWay}" IsEnabled="{Binding CanEditNetwork}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AdapterItem">
+                                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button x:Name="SettingsButton" Grid.Column="2" Content="{Binding L.Settings}" Margin="10,0,0,0" Click="Settings_Click"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="64,150,Auto,56,*,Auto,Auto,Auto">
+                        <TextBlock Classes="muted" Text="{Binding L.PcIp}" VerticalAlignment="Center"/>
+                        <TextBox x:Name="AddressBox" Grid.Column="1" Text="{Binding AddressText, Mode=TwoWay}" IsEnabled="{Binding CanEditAddress}"/>
+                        <TextBlock Grid.Column="2" Text="/" Margin="6,0" VerticalAlignment="Center"/>
+                        <TextBox x:Name="PrefixBox" Grid.Column="3" Text="{Binding PrefixText, Mode=TwoWay}" IsEnabled="{Binding CanEditAddress}"
+                                 ToolTip.Tip="{Binding L.Prefix}" MinWidth="0"/>
+                        <TextBlock x:Name="StateLine" Grid.Column="4" Text="{Binding StateText}" FontWeight="SemiBold" Margin="14,0,8,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="RestoreButton" Grid.Column="5" Content="{Binding L.Restore}" IsVisible="{Binding CanRestore}"
+                                Margin="0,0,8,0" Click="Restore_Click"/>
+                        <Button x:Name="StartButton" Grid.Column="6" Classes="primary" Content="{Binding L.Start}" MinWidth="80"
+                                HorizontalContentAlignment="Center" IsVisible="{Binding !CanStop}" IsEnabled="{Binding CanStart}" Click="Start_Click"/>
+                        <Button x:Name="StopButton" Grid.Column="7" Content="{Binding L.Stop}" MinWidth="80" HorizontalContentAlignment="Center"
+                                IsVisible="{Binding CanStop}" Click="Stop_Click"/>
+                    </Grid>
+                    <TextBlock Classes="muted small" Text="{Binding SubText}" IsVisible="{Binding SubText.Length}" Margin="64,0,0,0"
+                               TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+            <ScrollViewer Grid.Row="1" MaxHeight="190" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Messages}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:MessageViewModel">
+                            <Border Margin="10,6,10,0" Padding="10,6" CornerRadius="5" BorderThickness="1"
+                                    BorderBrush="{StaticResource BorderLineBrush}" Background="{StaticResource InputBgBrush}">
+                                <Grid ColumnDefinitions="*,Auto,Auto">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Classes.error="{Binding IsError}"/>
+                                        <SelectableTextBlock Classes="muted small" Text="{Binding Detail}" IsVisible="{Binding HasDetail}"
+                                                             TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="outline" Content="{Binding L.Copy}" IsVisible="{Binding CanCopy}"
+                                            VerticalAlignment="Top" Margin="8,0,0,0" Click="CopyMessage_Click"/>
+                                    <Button Grid.Column="2" Classes="flat" Content="✕" ToolTip.Tip="{Binding L.Dismiss}" VerticalAlignment="Top"
+                                            Margin="6,0,0,0" Click="Dismiss_Click"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="0,4,0,8">
+                    <ItemsControl ItemsSource="{Binding Cards}"/>
+                    <TextBlock Classes="muted" Text="{Binding L.Empty}" IsVisible="{Binding IsEmpty}" Margin="18,14" TextWrapping="Wrap"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <Border x:Name="ExitOverlay" IsVisible="False" Background="#E01E2127">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" Margin="30">
+                <TextBlock x:Name="ExitText" Text="{Binding L.Exiting}" TextWrapping="Wrap" TextAlignment="Center"/>
+                <ProgressBar IsIndeterminate="True" Width="220"/>
+            </StackPanel>
+        </Border>
+    </Panel>
+</Window>

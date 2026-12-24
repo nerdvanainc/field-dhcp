@@ -1,0 +1,496 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Net;
+using SimpleDhcp.App.Services;
+using SimpleDhcp.Core;
+using SimpleDhcp.Core.Dhcp;
+using SimpleDhcp.Core.Services;
+using SimpleDhcp.Core.Storage;
+using SimpleDhcp.Core.Text;
+
+namespace SimpleDhcp.App.ViewModels;
+
+/// <summary>장비 카드, 서비스 확인, 카드의 동작.</summary>
+public sealed partial class MainViewModel
+{
+    private static readonly TimeSpan RepeatQuiet = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan CopiedFor = TimeSpan.FromSeconds(2);
+    private static readonly int[] AllPorts = Enumerable.Range(1, 65535).ToArray();
+
+    private readonly Dictionary<MacAddress, (IPAddress Address, DateTimeOffset At)> _lastGrant = new();
+    private ScanSchedule _schedule = null!;
+    private CancellationTokenSource _serverCancel = new();
+    private IReadOnlyList<int> _autoPorts = KnownPorts.Default;
+    private int _concurrency = 64, _pendingScans;
+    private ITimer? _copiedTimer;
+
+    public ObservableCollection<CardViewModel> Cards { get; } = [];
+    public bool IsEmpty => Cards.Count == 0;
+    private IEnumerable<DeviceCardViewModel> Devices => Cards.OfType<DeviceCardViewModel>();
+    /// <summary>끝나지 않은 서비스 확인 수.</summary>
+    internal int PendingScans => Volatile.Read(ref _pendingScans);
+
+    private void InitializeDevices()
+    {
+        _schedule = new ScanSchedule(_deps.Time, AutoScanAsync);
+        ReadScanSettings();
+        foreach (var record in _data.Leases.OrderByDescending(r => r.GrantedAt))
+        {
+            var lease = record.ToLease();
+            var card = NewCard(lease.Mac);
+            Update(card, lease);
+            Cards.Add(card);
+        }
+    }
+
+    private void ReadScanSettings()
+    {
+        _autoPorts = _data.Settings.PortList();
+        _concurrency = _data.Settings.ScanConcurrency;
+    }
+
+    private DeviceCardViewModel? Device(MacAddress mac) => Devices.FirstOrDefault(c => c.Mac == mac);
+
+    private DeviceCardViewModel NewCard(MacAddress mac)
+    {
+        var card = new DeviceCardViewModel(mac, L)
+        {
+            Vendor = _deps.Vendors.Find(mac) ?? "",
+            IsReserved = _data.Reservations.ContainsKey(mac.ToString()),
+            CanScan = IsRunning,
+        };
+        card.Alias = _data.Aliases.GetValueOrDefault(mac.ToString(), "");
+        return card;
+    }
+
+    private void Update(DeviceCardViewModel card, Lease lease)
+    {
+        card.Address = lease.Address;
+        card.HostName = DeviceText.Clean(lease.HostName, 63);
+        card.GrantedAt = lease.GrantedAt;
+        card.ExpiresAt = lease.ExpiresAt;
+        card.IsOffline = lease.ExpiresAt <= _deps.Time.GetUtcNow();
+        card.Refresh();
+    }
+
+    private void RefreshCards()
+    {
+        if (_disposed) return;
+        var now = _deps.Time.GetUtcNow();
+        foreach (var card in Devices)
+        {
+            var offline = card.ExpiresAt <= now;
+            if (offline == card.IsOffline) continue;
+            card.IsOffline = offline;
+            card.Refresh();
+        }
+    }
+
+    private void OnLeaseChanged(LeaseEvent e) => _deps.Post(() =>
+    {
+        if (_disposed) return;
+        if (e.Kind == LeaseEventKind.PoolExhausted)
+        {
+            Add(AppMessage("app.pool-exhausted"));
+            return;
+        }
+        if (e.Lease is not { } lease) return;
+        var card = Device(lease.Mac);
+        switch (e.Kind)
+        {
+            case LeaseEventKind.Granted:
+                Granted(card, lease);
+                break;
+            case LeaseEventKind.Renewed:
+                if (card is null)
+                {
+                    card = NewCard(lease.Mac);
+                    Cards.Insert(0, card);
+                }
+                else if (!lease.Address.Equals(card.Address)) StartOver(card);
+                Update(card, lease);
+                Store(lease);
+                break;
+            case LeaseEventKind.Released:
+                Stop(lease.Mac, card);
+                if (card is not null) Update(card, lease);
+                Store(lease);
+                break;
+            case LeaseEventKind.Declined:
+                Add(AppMessage("app.declined", lease.Address.ToString()));
+                Stop(lease.Mac, card);
+                if (card is null || !lease.Address.Equals(card.Address)) return;
+                card.ExpiresAt = lease.ExpiresAt;
+                card.IsOffline = true;
+                card.Refresh();
+                _data.Leases.RemoveAll(r => r.Mac == lease.Mac.ToString());
+                Changed();
+                break;
+        }
+        Raise(nameof(IsEmpty));
+    });
+
+    private void Granted(DeviceCardViewModel? card, Lease lease)
+    {
+        var changed = card?.Address is { } old && !old.Equals(lease.Address);
+        if (card is null)
+        {
+            card = NewCard(lease.Mac);
+            Cards.Insert(0, card);
+        }
+        else
+        {
+            if (changed) StartOver(card);
+            var index = Cards.IndexOf(card);
+            if (index > 0) Cards.Move(index, 0);
+        }
+        Update(card, lease);
+        Store(lease);
+
+        // 장비가 연달아 요청해 같은 주소를 다시 받는 일이 있다
+        var now = _deps.Time.GetUtcNow();
+        var repeated = _lastGrant.TryGetValue(lease.Mac, out var last) && last.Address.Equals(lease.Address)
+            && now - last.At < RepeatQuiet;
+        _lastGrant[lease.Mac] = (lease.Address, now);
+        if (!repeated)
+        {
+            var name = card.Alias.Length > 0 ? card.Alias : card.HasHostName ? card.HostName : L.NewDevice;
+            var detail = card.MacLine + (card.HasHostName ? "\n" + card.HostName : "");
+            Notify(new DeviceAlert(name, (changed ? L.AlertChanged : L.AlertGranted) + " · " + card.IpText, detail, card.IpText, false));
+        }
+
+        card.Scan = ScanState.Waiting;
+        card.Refresh();
+        _schedule.Start(lease.Mac, lease.Address);
+    }
+
+    private void Store(Lease lease)
+    {
+        var mac = lease.Mac.ToString();
+        _data.Leases.RemoveAll(r => r.Mac == mac);
+        _data.Leases.Add(LeaseRecord.From(lease));
+        Changed();
+    }
+
+    /// <summary>다른 IP를 받았다. 이전 주소에서 찾은 것은 버린다.</summary>
+    private static void StartOver(DeviceCardViewModel card)
+    {
+        card.CancelWork();
+        card.Book.Clear();
+        card.Scan = ScanState.None;
+        card.SyncServices();
+    }
+
+    private void Stop(MacAddress mac, DeviceCardViewModel? card)
+    {
+        _schedule.Cancel(mac);
+        card?.CancelWork();
+        if (card is null) return;
+        if (card.Scan is ScanState.Waiting or ScanState.Scanning) card.Scan = ScanState.None;
+        card.Refresh();
+    }
+
+    private void StopScans()
+    {
+        // 새 토큰을 먼저 두어야 취소 뒤에 시작하는 작업이 영향을 받지 않는다
+        var old = _serverCancel;
+        _serverCancel = new CancellationTokenSource();
+        foreach (var card in Devices.ToList()) Stop(card.Mac, card);
+        old.Cancel();
+    }
+
+    private void DisposeDevices()
+    {
+        _schedule.Dispose();
+        _serverCancel.Cancel();
+        foreach (var card in Devices) card.CancelWork();
+        _copiedTimer?.Dispose();
+    }
+
+    // ---- 서비스 확인 ----
+
+    /// <summary>일정에 따라 작업 스레드에서 불린다.</summary>
+    private async Task AutoScanAsync(MacAddress mac, IPAddress address, CancellationToken token)
+    {
+        Interlocked.Increment(ref _pendingScans);
+        try
+        {
+            var ready = new TaskCompletionSource<(DeviceCardViewModel, CancellationToken)?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _deps.Post(() => ready.TrySetResult(Device(mac) is { } found && IsRunning ? (found, _serverCancel.Token) : null));
+            if (await ready.Task.WaitAsync(token).ConfigureAwait(false) is not var (card, server)) return;
+
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, server, card.Work.Token);
+            // 전체 확인이나 다시 확인이 돌고 있으면 끝날 때까지 기다린다
+            await card.Gate.WaitAsync(linked.Token).ConfigureAwait(false);
+            try
+            {
+                var ports = _autoPorts;
+                _deps.Post(() => SetScan(card, ScanState.Scanning));
+                var result = await _deps.Scanner.ScanAsync(address, ports, _concurrency, null, null, linked.Token).ConfigureAwait(false);
+                var cancel = linked.Token;
+                if (!cancel.IsCancellationRequested) _deps.Post(() => Apply(card, address, ports, result, user: false));
+            }
+            finally
+            {
+                card.Gate.Release();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Trace.TraceWarning("Service check failed: {0}", e.Message);
+            _deps.Post(() => { if (Device(mac) is { } card) SetScan(card, ScanState.Failed); });
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _pendingScans);
+        }
+    }
+
+    private static void SetScan(DeviceCardViewModel card, ScanState state)
+    {
+        card.Scan = state;
+        card.Refresh();
+    }
+
+    private void Apply(DeviceCardViewModel card, IPAddress address, IReadOnlyList<int> ports,
+        IReadOnlyList<ServiceInfo> result, bool user)
+    {
+        if (_disposed || !IsRunning || !address.Equals(card.Address)) return;
+        // 링크가 끊긴 순간의 결과는 "열린 포트 없음"이 된다
+        if (_linkDown)
+        {
+            SetScan(card, ScanState.Discarded);
+            return;
+        }
+        if (user) card.Book.ApplyUser(ports, result);
+        else card.Book.ApplyAuto(ports, result);
+        card.ScannedAt = _deps.Time.GetUtcNow();
+        card.Scan = ScanState.Done;
+        card.SyncServices();
+    }
+
+    /// <summary>"서비스 다시 확인". 자동 목록과 지금 보이는 포트를 확인해 결과로 바꾼다.</summary>
+    public async Task RecheckAsync(DeviceCardViewModel card)
+    {
+        if (!card.CanRecheck || card.Address is not { } address) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_serverCancel.Token, card.Work.Token);
+        var token = linked.Token;
+        Interlocked.Increment(ref _pendingScans);
+        card.IsRechecking = true;
+        card.Refresh();
+        try
+        {
+            await card.Gate.WaitAsync(token);
+            try
+            {
+                var ports = _autoPorts.Union(card.Book.Services.Select(s => s.Port)).Order().ToList();
+                SetScan(card, ScanState.Scanning);
+                var result = await Task.Run(() => _deps.Scanner.ScanAsync(address, ports, _concurrency, null, null, token));
+                if (!token.IsCancellationRequested) Apply(card, address, ports, result, user: true);
+            }
+            finally
+            {
+                card.Gate.Release();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Trace.TraceWarning("Service check failed: {0}", e.Message);
+            SetScan(card, ScanState.Failed);
+        }
+        finally
+        {
+            card.IsRechecking = false;
+            card.Refresh();
+            Interlocked.Decrement(ref _pendingScans);
+        }
+    }
+
+    /// <summary>1~65535 전체 확인. 같은 장비의 다른 확인과 동시에 돌지 않는다.</summary>
+    public async Task FullScanAsync(DeviceCardViewModel card)
+    {
+        if (!card.CanStartFullScan || card.Address is not { } address) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_serverCancel.Token, card.Work.Token);
+        var token = linked.Token;
+        Interlocked.Increment(ref _pendingScans);
+        card.FullCancel = linked;
+        card.IsFullScanning = true;
+        card.FullStarted = false;
+        card.FullPercent = 0;
+        card.Refresh();
+        try
+        {
+            await card.Gate.WaitAsync(token);
+            try
+            {
+                card.FullStarted = true;
+                card.Refresh();
+                var progress = new PercentProgress(percent => _deps.Post(() =>
+                {
+                    if (!card.IsFullScanning) return;
+                    card.FullPercent = percent;
+                    card.Refresh();
+                }));
+                var result = await Task.Run(() => _deps.Scanner.ScanAsync(address, AllPorts, _concurrency, progress,
+                    found => _deps.Post(() =>
+                    {
+                        if (token.IsCancellationRequested || !address.Equals(card.Address)) return;
+                        card.Book.Add(found);
+                        card.SyncServices();
+                    }), token));
+                if (!token.IsCancellationRequested) Apply(card, address, AllPorts, result, user: true);
+            }
+            finally
+            {
+                card.Gate.Release();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Trace.TraceWarning("Full scan failed: {0}", e.Message);
+            card.Scan = ScanState.Failed;
+        }
+        finally
+        {
+            card.FullCancel = null;
+            card.IsFullScanning = false;
+            card.Refresh();
+            Interlocked.Decrement(ref _pendingScans);
+        }
+    }
+
+    public void CancelFullScan(DeviceCardViewModel card) => card.FullCancel?.Cancel();
+
+    /// <summary>진행률이 1% 바뀔 때만 알린다. 65535번을 그대로 화면에 보내지 않는다.</summary>
+    private sealed class PercentProgress(Action<int> report) : IProgress<ScanProgress>
+    {
+        private int _last = -1;
+
+        public void Report(ScanProgress value)
+        {
+            var percent = value.Total > 0 ? (int)(value.Done * 100L / value.Total) : 0;
+            if (percent == _last) return;
+            _last = percent;
+            report(percent);
+        }
+    }
+
+    // ---- 카드의 동작 ----
+
+    public async Task UseServiceAsync(DeviceCardViewModel card, ServiceViewModel service)
+    {
+        if (card.Address is not { } address) return;
+        if (ServiceCommands.Url(address, service.Info) is { } url)
+        {
+            await OpenUriAsync(url);
+        }
+        else if (ServiceCommands.Command(address, service.Info) is { } command)
+            await CopyAsync(card, command, L.Format("copied_value", command));
+    }
+
+    /// <summary>기본 브라우저로 연다. 열지 못하면 false.</summary>
+    public async Task<bool> OpenUriAsync(Uri uri)
+    {
+        if (OpenUri is null) return false;
+        try { return await OpenUri(uri); }
+        catch (Exception e)
+        {
+            Trace.TraceWarning("Cannot open the browser: {0}", e.Message);
+            return false;
+        }
+    }
+
+    public Task CopyIpAsync(DeviceCardViewModel card) => CopyAsync(card, card.IpText, L.Copied);
+    public Task CopyMacAsync(DeviceCardViewModel card) => CopyAsync(card, card.MacText, L.Copied);
+    public Task CopyHostAsync(DeviceCardViewModel card) => CopyAsync(card, card.HostName, L.Copied);
+
+    public async Task CopyTextAsync(string text)
+    {
+        if (SetClipboard is null || text.Length == 0) return;
+        try { await SetClipboard(text); }
+        catch (Exception e) { Trace.TraceWarning("Cannot copy: {0}", e.Message); }
+    }
+
+    private async Task CopyAsync(DeviceCardViewModel card, string text, string shown)
+    {
+        await CopyTextAsync(text);
+        foreach (var other in Devices.Where(c => c.HasCopied)) other.CopiedText = "";
+        card.CopiedText = shown;
+        _copiedTimer?.Dispose();
+        _copiedTimer = _deps.Time.CreateTimer(_ => _deps.Post(() => card.CopiedText = ""), null, CopiedFor, Timeout.InfiniteTimeSpan);
+    }
+
+    public void BeginEdit(DeviceCardViewModel card)
+    {
+        CommitPendingEdit();
+        card.EditText = card.Alias;
+        card.IsEditing = true;
+    }
+
+    public void CommitEdit(DeviceCardViewModel card)
+    {
+        if (!card.IsEditing) return;
+        var alias = AliasText.Normalize(card.EditText);
+        card.IsEditing = false;
+        if (alias == card.Alias) return;
+        card.Alias = alias;
+        if (alias.Length == 0) _data.Aliases.Remove(card.MacText);
+        else _data.Aliases[card.MacText] = alias;
+        Changed();
+    }
+
+    public void CancelEdit(DeviceCardViewModel card) => card.IsEditing = false;
+
+    public void CommitPendingEdit()
+    {
+        foreach (var card in Devices.Where(c => c.IsEditing).ToList()) CommitEdit(card);
+    }
+
+    public async Task ToggleReservationAsync(DeviceCardViewModel card)
+    {
+        var mac = card.MacText;
+        if (!_data.Reservations.Remove(mac))
+        {
+            if (card.Address is null) return;
+            var ip = card.IpText;
+            // 한 IP는 한 장비에만 예약한다
+            foreach (var other in _data.Reservations.Where(p => p.Value == ip).Select(p => p.Key).ToList())
+                _data.Reservations.Remove(other);
+            _data.Reservations[mac] = ip;
+        }
+        RefreshReservations();
+        Changed();
+        await PushReservationsAsync();
+    }
+
+    private void RefreshReservations()
+    {
+        foreach (var card in Devices)
+        {
+            card.IsReserved = _data.Reservations.ContainsKey(card.MacText);
+            card.Refresh();
+        }
+    }
+
+    private async Task PushReservationsAsync()
+    {
+        if (!IsActive || _runningConfig is not { } config) return;
+        var usable = UsableReservations(config);
+        try { await Task.Run(() => _deps.Control.SetReservationsAsync(usable)); }
+        catch (Exception e) { Trace.TraceWarning("Cannot set reservations: {0}", e.Message); }
+    }
+
+    public void Forget(DeviceCardViewModel card)
+    {
+        Stop(card.Mac, card);
+        Cards.Remove(card);
+        _lastGrant.Remove(card.Mac);
+        _data.Leases.RemoveAll(r => r.Mac == card.MacText);
+        _data.Aliases.Remove(card.MacText);
+        Changed();
+        Raise(nameof(IsEmpty));
+    }
+}

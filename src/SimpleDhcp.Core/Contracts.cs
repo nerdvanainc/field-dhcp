@@ -23,3 +23,11 @@ public sealed record DhcpServerConfig(
 
 /// <summary>장비에 준 IP. 만료된 뒤에도 같은 IP를 다시 주기 위해 기억한다.</summary>
 public sealed record Lease(MacAddress Mac, IPAddress Address, string? HostName, DateTimeOffset GrantedAt, DateTimeOffset ExpiresAt);
+
+/// <summary>PING 한 번의 결과. 실패면 RoundtripMs가 null이고 Error는 짧은 코드다.</summary>
+public sealed record PingReply(double? RoundtripMs, string? Error);
+
+public interface IPinger
+{
+    Task<PingReply> SendAsync(IPAddress address, int timeoutMs, CancellationToken cancel);
+}

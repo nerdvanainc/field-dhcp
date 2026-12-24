@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>SimpleDhcp</AssemblyName>
+    <RootNamespace>SimpleDhcp.App</RootNamespace>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- 단일 파일 게시 때 Skia 등 네이티브 라이브러리도 실행 파일 안에 넣는다 -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <AvaloniaResource Include="Assets\icon.ico;Assets\icon.png" />
+    <EmbeddedResource Include="Assets\notice.wav" LogicalName="notice.wav" />
+    <InternalsVisibleTo Include="SimpleDhcp.App.Tests" />
+    <ProjectReference Include="..\SimpleDhcp.Core\SimpleDhcp.Core.csproj" />
+    <ProjectReference Include="..\SimpleDhcp.Platform\SimpleDhcp.Platform.csproj" />
+  </ItemGroup>
+</Project>

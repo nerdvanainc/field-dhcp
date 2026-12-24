@@ -41,6 +41,9 @@ public sealed class JsonStore
     /// <summary>시험용: 손상 파일 보존 동작을 대체한다.</summary>
     internal Func<string, bool>? PreserveHook { get; set; }
 
+    internal static AppData Copy(AppData data)
+        => JsonSerializer.Deserialize(JsonSerializer.SerializeToUtf8Bytes(data, Json.AppData), Json.AppData)!;
+
     public AppData Load()
     {
         LastLoadRecovered = false;

@@ -1,0 +1,119 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using SimpleDhcp.App.ViewModels;
+using SimpleDhcp.App.Views;
+using SimpleDhcp.Platform;
+
+namespace SimpleDhcp.App;
+
+/// <summary>--demo --screenshot: 창들을 PNG로 그리고 끝낸다.</summary>
+internal static class Screenshots
+{
+    private const double Scale = 1.25;
+
+    public static async Task RunAsync(AppShell shell, string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var vm = shell.Model;
+            var suffix = vm.Language;
+            string File(string name) => Path.Combine(folder, $"{name}-{suffix}.png");
+
+            await vm.RefreshAdaptersAsync();
+            shell.Window.Width = 640;
+            shell.Window.Height = 760;
+            await Settle();
+            Save(shell.Window, File("main-stopped"));
+
+            await vm.StartAsync();
+            // 부여 2초 뒤의 자동 확인까지 기다린다
+            await Task.Delay(3500);
+            var cards = vm.Cards.OfType<DeviceCardViewModel>().ToList();
+            var full = vm.FullScanAsync(cards[1]);
+            await Task.Delay(700);
+            await Settle();
+            Save(shell.Window, File("main"));
+            vm.CancelFullScan(cards[1]);
+            await full;
+
+            // 가장 좁은 창과 긴 문구
+            vm.ShowSample(ErrorCodes.RestoreFileInvalid,
+                ["InvalidDataException: Invalid restore file: version", @"C:\ProgramData\SimpleDhcp\restore.json"],
+                NoticeCodes.FirewallManual, ["sudo ufw allow in on eth0 to any port 67 proto udp"]);
+            shell.Window.Width = 520;
+            await Settle();
+            Save(shell.Window, File("main-narrow"));
+
+            shell.ShowNoticeSample(new DeviceAlert(vm.L.AlertError,
+                CodeText.Error(ErrorCodes.OtherServerSeen, ["192.0.2.254"], vm.Language).Text, "", null, true));
+            await Settle();
+            Save(shell.Notices!, File("notice"));
+
+            var settings = new SettingsWindow(new SettingsViewModel(vm)) { Height = 1100 };
+            settings.Show();
+            await Settle();
+            Save(settings, File("settings"));
+            var model = (SettingsViewModel)settings.DataContext!;
+            model.PoolFirst = "192.0.2.10";
+            model.LeaseMinutes = "0";
+            model.Ports = "99999";
+            model.AddReservation();
+            model.Reservations[^1].Mac = "xx";
+            model.Save();
+            await Settle();
+            Save(settings, File("settings-errors"));
+            settings.Close();
+
+            var confirm = ThemedDialog.ForConfirm(new ConfirmRequest(vm.L.ConfirmTitle, vm.L.ConfirmConnected,
+                vm.L.ConfirmConnectedRisk, vm.L.ConfirmContinue, vm.L.Cancel));
+            confirm.Show();
+            await Settle();
+            Save(confirm, File("confirm"));
+            confirm.Close();
+
+            var close = ThemedDialog.ForClose(vm.L);
+            close.Show();
+            await Settle();
+            Save(close, File("close"));
+            close.Close();
+
+            var ping = new PingWindow(shell.CreatePing(cards[0]));
+            ping.Show();
+            ping.ViewModel.Start();
+            await Task.Delay(2500);
+            await Settle();
+            Save(ping, File("ping"));
+            ping.Close();
+
+            shell.Window.ShowExiting();
+            await Settle();
+            Save(shell.Window, File("exiting"));
+            shell.CloseForScreenshot(0);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("Screenshot failed: " + e);
+            shell.CloseForScreenshot(1);
+        }
+    }
+
+    // 묶음 갱신과 배치, 첫 그리기가 끝날 시간을 준다
+    private static async Task Settle()
+    {
+        await Task.Delay(500);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+    }
+
+    private static void Save(Window window, string path)
+    {
+        var size = window.ClientSize;
+        using var bitmap = new RenderTargetBitmap(
+            new PixelSize((int)(size.Width * Scale), (int)(size.Height * Scale)), new Vector(96 * Scale, 96 * Scale));
+        bitmap.Render(window);
+        bitmap.Save(path, new PngBitmapEncoderOptions());
+        Console.WriteLine("Saved " + path);
+    }
+}

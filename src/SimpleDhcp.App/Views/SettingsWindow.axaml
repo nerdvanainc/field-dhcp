@@ -1,0 +1,89 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleDhcp.App.ViewModels"
+        x:Class="SimpleDhcp.App.Views.SettingsWindow"
+        x:DataType="vm:SettingsViewModel"
+        Title="{Binding L.Settings}"
+        Icon="avares://SimpleDhcp/Assets/icon.ico"
+        Width="480" Height="640" MinWidth="420" MinHeight="420">
+    <Grid RowDefinitions="*,Auto">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="18,4,18,14" Spacing="4">
+                <TextBlock Classes="section" Text="{Binding L.SetPool}" TextWrapping="Wrap"/>
+                <Grid ColumnDefinitions="Auto,*,Auto,*">
+                    <TextBlock Classes="muted" Text="{Binding L.SetFirst}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox x:Name="PoolFirstBox" Grid.Column="1" Text="{Binding PoolFirst, Mode=TwoWay}"/>
+                    <TextBlock Grid.Column="2" Classes="muted" Text="{Binding L.SetLast}" VerticalAlignment="Center" Margin="12,0,8,0"/>
+                    <TextBox x:Name="PoolLastBox" Grid.Column="3" Text="{Binding PoolLast, Mode=TwoWay}"/>
+                </Grid>
+                <TextBlock x:Name="PoolError" Classes="error small" Text="{Binding PoolError}" IsVisible="{Binding PoolError.Length}"/>
+
+                <TextBlock Classes="section" Text="{Binding L.SetLease}"/>
+                <TextBox x:Name="LeaseBox" Text="{Binding LeaseMinutes, Mode=TwoWay}" Width="120" HorizontalAlignment="Left"/>
+                <TextBlock Classes="error small" Text="{Binding LeaseError}" IsVisible="{Binding LeaseError.Length}"/>
+                <CheckBox IsChecked="{Binding SendGateway, Mode=TwoWay}" Margin="0,8,0,0">
+                    <TextBlock Text="{Binding L.SetGateway}" TextWrapping="Wrap"/>
+                </CheckBox>
+
+                <TextBlock Classes="section" Text="{Binding L.SetDns}" TextWrapping="Wrap"/>
+                <TextBox x:Name="DnsBox" Text="{Binding Dns, Mode=TwoWay}"/>
+                <TextBlock Classes="error small" Text="{Binding DnsError}" IsVisible="{Binding DnsError.Length}"/>
+
+                <TextBlock Classes="section" Text="{Binding L.SetPorts}" TextWrapping="Wrap"/>
+                <TextBox x:Name="PortsBox" Text="{Binding Ports, Mode=TwoWay}" PlaceholderText="{Binding PortsHint}" TextWrapping="Wrap"/>
+                <TextBlock Classes="error small" Text="{Binding PortsError}" IsVisible="{Binding PortsError.Length}"/>
+                <TextBlock Classes="section" Text="{Binding L.SetConcurrency}"/>
+                <TextBox x:Name="ConcurrencyBox" Text="{Binding Concurrency, Mode=TwoWay}" Width="120" HorizontalAlignment="Left"/>
+                <TextBlock Classes="error small" Text="{Binding ConcurrencyError}" IsVisible="{Binding ConcurrencyError.Length}"/>
+
+                <TextBlock Classes="section" Text="{Binding L.SetReservations}"/>
+                <ItemsControl ItemsSource="{Binding Reservations}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ReservationRow">
+                            <Grid ColumnDefinitions="3*,2*,Auto" Margin="0,0,0,4">
+                                <TextBox Text="{Binding Mac, Mode=TwoWay}" PlaceholderText="MAC" Margin="0,0,6,0"/>
+                                <TextBox Grid.Column="1" Text="{Binding Address, Mode=TwoWay}" PlaceholderText="IP" Margin="0,0,6,0"/>
+                                <Button Grid.Column="2" Content="{Binding L.SetRemove}" Click="Remove_Click"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button x:Name="AddButton" Content="{Binding L.SetAdd}" Click="Add_Click"/>
+                <TextBlock x:Name="ReservationError" Classes="error small" Text="{Binding ReservationError}" IsVisible="{Binding ReservationError.Length}"/>
+
+                <TextBlock Classes="section" Text="{Binding L.SetSound}"/>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <CheckBox x:Name="SoundBox" IsChecked="{Binding NotifySound, Mode=TwoWay}" Content="{Binding L.SetSound}"/>
+                    <Button x:Name="ListenButton" Content="{Binding L.SetListen}" VerticalAlignment="Center" Click="Listen_Click"/>
+                </StackPanel>
+
+                <TextBlock Classes="section" Text="{Binding L.SetLanguage}"/>
+                <ComboBox x:Name="LanguageBox" ItemsSource="{Binding Languages}" SelectedIndex="{Binding LanguageIndex, Mode=TwoWay}" MinWidth="160"/>
+
+                <TextBlock x:Name="AboutTitle" Classes="section" Text="{Binding L.About}" FontWeight="Bold" Margin="0,22,0,2"/>
+                <TextBlock Text="{Binding ProductText}"/>
+                <TextBlock Classes="muted" Text="{Binding MadeByText}"/>
+                <!-- 소개 페이지와 GitHub 주소가 생기면 옆에 더한다 -->
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <Button x:Name="WebsiteLink" Classes="flat link" Padding="0,1" Cursor="Hand" ToolTip.Tip="{Binding Website}"
+                            Click="Website_Click">
+                        <!-- TextDecorations 는 한글에서 띄어쓰기 자리의 밑줄이 끊겨 테두리로 긋는다 -->
+                        <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="0,0,0,1">
+                            <TextBlock Text="{Binding L.AboutWebsite}" Foreground="{StaticResource AccentBrush}"/>
+                        </Border>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="1" BorderBrush="{StaticResource BorderLineBrush}" BorderThickness="0,1,0,0" Padding="18,10">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock x:Name="StatusLine" Classes="small" Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0"/>
+                <Button x:Name="SaveButton" Grid.Column="1" Classes="primary" Content="{Binding L.SetSave}" MinWidth="76"
+                        HorizontalContentAlignment="Center" Click="Save_Click"/>
+                <Button Grid.Column="2" Content="{Binding L.SetClose}" MinWidth="76" Margin="8,0,0,0" HorizontalContentAlignment="Center"
+                        IsCancel="True" Click="Close_Click"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

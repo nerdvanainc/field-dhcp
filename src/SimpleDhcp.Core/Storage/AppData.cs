@@ -20,6 +20,8 @@ public sealed class AppSettings
     public int ScanConcurrency { get; set; } = 64;
     /// <summary>고정 IP 장비를 찾을 때 훑는 /24 대역.</summary>
     public List<string> StaticSubnets { get; set; } = DefaultStaticSubnets();
+    /// <summary>알림 창이 뜰 때 소리를 낸다.</summary>
+    public bool NotifySound { get; set; } = true;
     public double? Left { get; set; }
     public double? Top { get; set; }
     public double? Width { get; set; }
@@ -68,6 +70,9 @@ public sealed class AppData
     /// <summary>MAC에서 예약 IP로.</summary>
     public Dictionary<string, string> Reservations { get; set; } = new();
     public AppSettings Settings { get; set; } = new();
+
+    /// <summary>저장을 다른 스레드에서 하는 동안 원본이 바뀌어도 되게 하는 사본.</summary>
+    public AppData Clone() => JsonStore.Copy(this);
 
     /// <summary>DhcpServerConfig에 넣을 형태. 읽지 못하는 항목은 뺀다.</summary>
     public IReadOnlyDictionary<MacAddress, IPAddress> ReservationMap()

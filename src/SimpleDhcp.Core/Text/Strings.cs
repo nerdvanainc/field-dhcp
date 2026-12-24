@@ -3,7 +3,7 @@ using System.Globalization;
 namespace SimpleDhcp.Core.Text;
 
 /// <summary>화면 문구 표. 언어는 "ko" 또는 "en"이다.</summary>
-public static class Strings
+public static partial class Strings
 {
     private static readonly Dictionary<string, (string Ko, string En)> Table = new()
     {
@@ -29,6 +29,12 @@ public static class Strings
     {
         if (setting is "ko" or "en") return setting;
         return ui.TwoLetterISOLanguageName == "ko" ? "ko" : "en";
+    }
+
+    static Strings()
+    {
+        // 화면 문구는 Strings.Ui.cs, 오류와 알림 코드는 Strings.Codes.cs에 둔다
+        foreach (var (key, text) in Ui.Concat(Codes)) Table.Add(key, text);
     }
 
     public static IReadOnlyCollection<string> Keys => Table.Keys;

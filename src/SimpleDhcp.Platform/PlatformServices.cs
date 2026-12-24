@@ -48,6 +48,10 @@ public static class PlatformServices
 
     public static ICommandRunner CreateCommandRunner() => new CommandRunner();
 
+    public static IPinger CreatePinger() => new SystemPinger();
+
+    public static INoticeSound CreateNoticeSound(byte[] wav) => NoticeSound.ForThisOS(wav);
+
     public static RestoreStore CreateRestoreStore() => new(DefaultRestorePath, protectDirectory: true);
 
     public static IAdapterProvider CreateAdapterProvider() => new SystemAdapterProvider(CreateCommandRunner());

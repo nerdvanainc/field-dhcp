@@ -1,0 +1,167 @@
+<!-- ip_monitor와 같은 색. 본문 글자는 배경 대비 4.5:1 이상이다 -->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <SolidColorBrush x:Key="BgBrush" Color="#1E2127"/>
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#262A31"/>
+        <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#2E333B"/>
+        <SolidColorBrush x:Key="InputBgBrush" Color="#12151A"/>
+        <SolidColorBrush x:Key="TextBrush" Color="#E6E8EB"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#A3ACB6"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#2FBF8F"/>
+        <SolidColorBrush x:Key="OnAccentBrush" Color="#0E1F1A"/>
+        <SolidColorBrush x:Key="HighlightBrush" Color="#17443A"/>
+        <SolidColorBrush x:Key="BorderLineBrush" Color="#353A43"/>
+        <SolidColorBrush x:Key="DangerBrush" Color="#F0867A"/>
+        <SolidColorBrush x:Key="WarnBrush" Color="#E0A93B"/>
+        <!-- 한글 글꼴은 OS마다 이름이 다르다 -->
+        <FontFamily x:Key="AppFont">Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans CJK KR, $Default</FontFamily>
+        <!-- Fluent의 새까만 입력칸 대신 com_port_widget의 입력칸 색과 강조 테두리 -->
+        <SolidColorBrush x:Key="TextControlBackground" Color="#12151A"/>
+        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#12151A"/>
+        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#12151A"/>
+        <SolidColorBrush x:Key="TextControlBorderBrush" Color="#56606D"/>
+        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#2FBF8F"/>
+        <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+        <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+        <x:Double x:Key="ControlContentThemeFontSize">13</x:Double>
+        <x:Double x:Key="TextControlThemeMinHeight">26</x:Double>
+    </Styles.Resources>
+
+    <Style Selector="Window">
+        <Setter Property="Background" Value="{StaticResource BgBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+        <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style Selector="TextBlock.muted">
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+    </Style>
+    <Style Selector="TextBlock.small">
+        <Setter Property="FontSize" Value="11"/>
+    </Style>
+    <Style Selector="TextBlock.section">
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Margin" Value="0,16,0,6"/>
+    </Style>
+    <Style Selector="TextBlock.error">
+        <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+
+    <Style Selector="TextBox">
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Border.card.offline TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+    </Style>
+
+    <!-- 평평한 작은 버튼 (헤더, 카드) -->
+    <Style Selector="Button.flat">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="4,1"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.flat:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.outline">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+        <Setter Property="BorderBrush" Value="#56606D"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="Padding" Value="6,1"/>
+        <Setter Property="MinHeight" Value="0"/>
+    </Style>
+    <Style Selector="Border.service">
+        <Setter Property="BorderBrush" Value="#56606D"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="3"/>
+        <Setter Property="Padding" Value="4,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Border.service > TextBlock">
+        <Setter Property="FontSize" Value="10"/>
+    </Style>
+    <Style Selector="Button.outline.service">
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="CornerRadius" Value="3"/>
+        <Setter Property="Padding" Value="4,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+    </Style>
+    <Style Selector="Button.primary">
+        <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource OnAccentBrush}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="#46D1A2"/>
+        <Setter Property="Foreground" Value="{StaticResource OnAccentBrush}"/>
+    </Style>
+
+    <Style Selector="Border.card">
+        <Setter Property="Margin" Value="10,4"/>
+        <Setter Property="Padding" Value="12,9"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+    </Style>
+    <Style Selector="Border.card:pointerover">
+        <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}"/>
+    </Style>
+    <Style Selector="Border.card.highlight">
+        <Setter Property="Background" Value="{StaticResource HighlightBrush}"/>
+    </Style>
+    <Style Selector="Border.card Ellipse.dot">
+        <Setter Property="Fill" Value="{StaticResource AccentBrush}"/>
+    </Style>
+    <Style Selector="Border.card.offline Ellipse.dot">
+        <Setter Property="Fill" Value="Transparent"/>
+        <Setter Property="Stroke" Value="#8A93A0"/>
+    </Style>
+    <Style Selector="Button.ip">
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style Selector="Border.card.offline Button.ip">
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+    </Style>
+    <Style Selector="Button.ip:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+    </Style>
+    <Style Selector="Button.outline:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Opacity" Value="0.4"/>
+    </Style>
+
+    <!-- 서비스: 확인한 것은 강조색 테두리, 포트 번호로 추정한 것은 흐리게 -->
+    <Style Selector="Button.chip">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="3"/>
+        <Setter Property="Padding" Value="6,1"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="Margin" Value="0,0,6,4"/>
+        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+    </Style>
+    <Style Selector="Button.chip.guess">
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+        <Setter Property="BorderBrush" Value="#56606D"/>
+    </Style>
+    <Style Selector="Button.chip.guess:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+    </Style>
+</Styles>

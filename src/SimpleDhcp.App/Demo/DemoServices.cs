@@ -1,0 +1,175 @@
+using System.Net;
+using SimpleDhcp.App.Services;
+using SimpleDhcp.Core;
+using SimpleDhcp.Core.Dhcp;
+using SimpleDhcp.Core.Services;
+using SimpleDhcp.Core.Storage;
+using SimpleDhcp.Platform;
+
+namespace SimpleDhcp.App.Demo;
+
+/// <summary>--demo용 가짜 자료. 주소는 문서용 대역, MAC은 실제 접두사에 지어낸 뒷자리다.</summary>
+internal static class DemoData
+{
+    public sealed record Device(string Mac, string Address, string Host, string Ko, string En);
+
+    public static readonly Device[] Devices =
+    [
+        new("B8:27:EB:5D:11:E4", "192.0.2.100", "raspberrypi", "빌드 서버", "Build server"),
+        new("00:08:DC:31:7A:02", "192.0.2.101", "", "", ""),
+        new("7C:DF:A1:4B:20:9C", "192.0.2.102", "motor-ctrl", "모터 제어 보드", "Motor controller"),
+    ];
+
+    private static readonly Device Old = new("24:6F:28:90:AB:CD", "192.0.2.110", "esp32-A490CD", "온습도 센서", "Humidity sensor");
+
+    public static AppData Create(DateTimeOffset now, string language)
+    {
+        var data = new AppData();
+        data.Settings.Language = language;
+        data.Settings.AdapterId = "demo-eth";
+        data.Settings.ServerAddress = "192.0.2.1";
+        data.Leases.Add(new LeaseRecord
+        {
+            Mac = Old.Mac, Address = Old.Address, HostName = Old.Host, GrantedAt = now.AddDays(-1), ExpiresAt = now.AddHours(-23),
+        });
+        foreach (var d in Devices.Append(Old))
+        {
+            var alias = language == "ko" ? d.Ko : d.En;
+            if (alias.Length > 0) data.Aliases[d.Mac] = alias;
+        }
+        data.Reservations[Devices[2].Mac] = Devices[2].Address;
+        return data;
+    }
+}
+
+/// <summary>권한도 네트워크도 쓰지 않는 서버. 잠시 뒤 가짜 장비에 IP를 준 것처럼 알린다.</summary>
+internal sealed class DemoControl(TimeProvider time, TimeSpan step) : IServerControl
+{
+    private CancellationTokenSource? _run;
+
+    public SessionState State { get; private set; }
+    public event Action<SessionState>? StateChanged;
+    public event Action<LeaseEvent>? LeaseChanged;
+    public event Action<SessionNotice>? Notice { add { } remove { } }
+    public event Action<SessionError>? Error { add { } remove { } }
+
+    private void Set(SessionState state)
+    {
+        State = state;
+        StateChanged?.Invoke(state);
+    }
+
+    public async Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default)
+    {
+        var run = new CancellationTokenSource();
+        _run = run;
+        try
+        {
+            Set(SessionState.Checking);
+            await Task.Delay(step, time, run.Token);
+            Set(SessionState.Starting);
+            await Task.Delay(step, time, run.Token);
+            Set(SessionState.Running);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        _ = GrantAsync(run.Token);
+        return true;
+    }
+
+    private async Task GrantAsync(CancellationToken cancel)
+    {
+        try
+        {
+            foreach (var device in DemoData.Devices)
+            {
+                await Task.Delay(step, time, cancel);
+                MacAddress.TryParse(device.Mac, out var mac);
+                var now = time.GetUtcNow();
+                var lease = new Lease(mac, IPAddress.Parse(device.Address), device.Host.Length > 0 ? device.Host : null,
+                    now, now.AddHours(1));
+                LeaseChanged?.Invoke(new LeaseEvent(LeaseEventKind.Granted, lease, null));
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public Task StopAsync(CancellationToken cancel = default)
+    {
+        _run?.Cancel();
+        if (State != SessionState.Stopped) Set(SessionState.Stopped);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> SetReservationsAsync(IReadOnlyDictionary<MacAddress, IPAddress> reservations, CancellationToken cancel = default)
+        => Task.FromResult(true);
+
+    public Task<bool> RestoreAsync(CancellationToken cancel = default) => Task.FromResult(true);
+
+    public async ValueTask DisposeAsync() => await StopAsync();
+}
+
+internal sealed class DemoAdapters : IAdapterProvider
+{
+    public event Action? Changed { add { } remove { } }
+
+    public IReadOnlyList<AdapterInfo> GetAdapters() =>
+    [
+        new("demo-eth", "Ethernet", "Demo Ethernet", 1, new MacAddress(0x020000000001), true, true, false, false,
+            AddressOrigin.LinkLocal, IPAddress.Parse("169.254.10.20"), 16),
+        new("demo-wifi", "Wi-Fi", "Demo Wi-Fi", 2, new MacAddress(0x020000000002), true, false, false, true,
+            AddressOrigin.Dhcp, IPAddress.Parse("198.51.100.23"), 24),
+    ];
+
+    public void Dispose() { }
+}
+
+internal sealed class DemoRestore : IRestoreStore
+{
+    public string FilePath => "";
+    public bool Exists => false;
+    public SavedAddress? Load() => null;
+    public void Save(SavedAddress saved) { }
+    public void Delete() { }
+    public IDisposable? TryLock() => null;
+}
+
+internal sealed class DemoScan(TimeSpan delay) : IPortScan
+{
+    public async Task<IReadOnlyList<ServiceInfo>> ScanAsync(IPAddress address, IReadOnlyList<int> ports, int concurrency,
+        IProgress<ScanProgress>? progress, Action<ServiceInfo>? found, CancellationToken cancel)
+    {
+        ServiceInfo[] open = address.GetAddressBytes()[3] switch
+        {
+            100 => [new(22, ServiceKind.Ssh, true, "SSH-2.0-OpenSSH_9.6"), new(80, ServiceKind.Http, true, "nginx"),
+                new(5900, ServiceKind.Vnc, true, "RFB 003.008")],
+            101 => [new(80, ServiceKind.Http, true, null), new(502, ServiceKind.Modbus, false, null)],
+            102 => [new(23, ServiceKind.Telnet, true, "login:"), new(443, ServiceKind.Https, false, null),
+                new(8080, ServiceKind.Http, false, null)],
+            _ => [],
+        };
+        var full = ports.Count > 1000;
+        for (var i = 1; i <= 20; i++)
+        {
+            await Task.Delay(full ? delay * 4 : delay / 20, cancel);
+            progress?.Report(new ScanProgress(ports.Count * i / 20, ports.Count));
+        }
+        var result = open.Where(s => ports.Contains(s.Port)).ToList();
+        foreach (var service in result) found?.Invoke(service);
+        return result;
+    }
+}
+
+internal sealed class DemoPinger : IPinger
+{
+    private int _count;
+
+    public async Task<PingReply> SendAsync(IPAddress address, int timeoutMs, CancellationToken cancel)
+    {
+        await Task.Delay(20, cancel);
+        var n = Interlocked.Increment(ref _count);
+        return n % 17 == 0 ? new PingReply(null, "timeout") : new PingReply(1 + n * 7 % 5, null);
+    }
+}
