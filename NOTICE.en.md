@@ -27,4 +27,4 @@ Vendor names come from the MAC address registries published by IEEE and are show
 
 ## Third-party components
 
-Components included in the packages and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+This program is released under the [MIT License](LICENSE). Components included in the packages and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

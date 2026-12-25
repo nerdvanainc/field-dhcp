@@ -27,4 +27,4 @@
 
 ## 서드파티 구성 요소
 
-배포 파일에 들어 있는 구성 요소와 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.
+이 프로그램은 [MIT 라이선스](LICENSE)로 배포합니다. 배포 파일에 들어 있는 구성 요소와 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.

@@ -146,7 +146,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!row.Checked || CheckedRows.Count() < 2) return "";
         if (row.IsRunning && _configs.TryGetValue(row.Id, out var c)) return L.Format("range", c.PoolFirst, c.PoolLast);
-        return StaticAddress(row.Info) is not null ? L.StaticHint : "";
+        return HadStatic(row) ? L.StaticHint : "";
     }
 
     public string SubText
@@ -156,9 +156,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (CheckedRows.Count() > 1) return "";
             if (SelectedAdapter is { IsRunning: true } row && _configs.TryGetValue(row.Id, out var c))
                 return L.Format("range", c.PoolFirst, c.PoolLast);
-            return AddressLocked ? L.StaticHint : "";
+            return SelectedAdapter is { } selected && HadStatic(selected) ? L.StaticHint : "";
         }
     }
+
+    /// <summary>사용자가 정한 고정 IP가 있는지. 되돌리기 전에는 서버가 넣은 주소도 고정 IP로 보여 시작하기 전의 것을 본다.</summary>
+    private bool HadStatic(AdapterItem row)
+        => StaticAddress(StateOf(row.Id) != SessionState.Stopped && _before.TryGetValue(row.Id, out var before) ? before : row.Info) is not null;
 
     private void RaiseState()
     {

@@ -558,6 +558,23 @@ public class StaticUiTests
         Assert.True(h.Vm.AddressLocked);
     }
 
+    [Theory]
+    [InlineData(SessionState.Stopping, AddressOrigin.LinkLocal, false)]
+    [InlineData(SessionState.Faulted, AddressOrigin.LinkLocal, false)]
+    [InlineData(SessionState.Stopping, AddressOrigin.Static, true)]
+    [InlineData(SessionState.Faulted, AddressOrigin.Static, true)]
+    public async Task Only_an_address_from_before_the_start_is_called_static(SessionState state, AddressOrigin origin, bool hint)
+    {
+        var h = new Harness();
+        Show(h, origin, origin == AddressOrigin.Static ? "192.168.100.1" : "169.254.1.5");
+        await h.StartAsync();
+        // 서버가 넣은 주소도 OS에는 고정 IP로 보인다
+        Show(h, AddressOrigin.Static, "192.168.100.1");
+        await h.Vm.RefreshAdaptersAsync();
+        h.Control.Set("eth", state);
+        Assert.Equal(hint ? h.Vm.L.StaticHint : "", h.Vm.SubText);
+    }
+
     // ---- 오류 ----
 
     [Theory]
