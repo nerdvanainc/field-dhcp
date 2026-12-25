@@ -5,11 +5,12 @@ namespace SimpleDhcp.Platform;
 
 /// <summary>
 /// 권한 쪽에서 연결 하나를 처리한다. 연결이 끊기거나 메시지가 잘못되거나 종료 신호를 받으면
-/// 세션을 Dispose(중지와 복원)하고 끝난다. 중지 뒤에도 연결이 있으면 다음 명령을 기다린다.
+/// 서버를 Dispose(모든 어댑터의 중지와 복원)하고 끝난다. 중지 뒤에도 연결이 있으면 다음 명령을 기다린다.
 /// </summary>
 internal static class HelperConnection
 {
-    private const int MaxPending = 16;
+    // 어댑터 16개의 시작과 중지가 한꺼번에 기다릴 수 있다
+    private const int MaxPending = 64;
     private static readonly TimeSpan FlushWait = TimeSpan.FromSeconds(2);
 
     public static async Task RunAsync(Stream stream, IServerControl session, CancellationToken shutdown)
@@ -18,12 +19,12 @@ internal static class HelperConnection
         var outbound = Channel.CreateUnbounded<IpcMessage>(new UnboundedChannelOptions { SingleReader = true });
         void Send(IpcMessage message) => outbound.Writer.TryWrite(message);
 
-        session.StateChanged += s => Send(new StateMessage(s.ToString(), null, true));
-        session.LeaseChanged += e => Send(new LeaseMessage(e.Kind.ToString(),
+        session.StateChanged += (id, s) => Send(new StateMessage(id, s.ToString()));
+        session.LeaseChanged += (id, e) => Send(new LeaseMessage(id, e.Kind.ToString(),
             e.Lease is null ? null : IpcConvert.ToDto(e.Lease), e.OtherServer?.ToString()));
-        session.Notice += n => Send(new NoticeMessage(n.Code, [.. n.Args]));
-        session.Error += e => Send(new ErrorMessage(e.Code, [.. e.Args]));
-        session.Activity += a => Send(new ActivityMessage(a.Kind.ToString(), a.Mac.ToString()));
+        session.Notice += (id, n) => Send(new NoticeMessage(n.Code, [.. n.Args], id));
+        session.Error += (id, e) => Send(new ErrorMessage(e.Code, [.. e.Args], id));
+        session.Activity += (id, a) => Send(new ActivityMessage(id, a.Kind.ToString(), a.Mac.ToString()));
 
         using var broken = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var writer = Task.Run(async () =>
@@ -40,7 +41,7 @@ internal static class HelperConnection
             }
         });
 
-        async Task ReplyAsync(int id, Func<Task<bool>> run)
+        async Task ReplyAsync(int id, Func<Task<bool>> run, string? adapterId = null)
         {
             var ok = false;
             try
@@ -50,9 +51,9 @@ internal static class HelperConnection
             catch (Exception e)
             {
                 System.Diagnostics.Trace.TraceError("Command failed: {0}", e);
-                Send(new ErrorMessage(ErrorCodes.StartFailed, [e.GetType().Name]));
+                Send(new ErrorMessage(ErrorCodes.StartFailed, [e.GetType().Name], adapterId));
             }
-            Send(new StateMessage(session.State.ToString(), id, ok));
+            Send(new ReplyMessage(id, ok));
         }
 
         var pending = new List<Task>();
@@ -66,10 +67,12 @@ internal static class HelperConnection
                 {
                     case StartCommand start:
                         var request = IpcConvert.ToRequest(start);
-                        pending.Add(ReplyAsync(start.Id, () => session.StartAsync(request)));
+                        pending.Add(ReplyAsync(start.Id, () => session.StartAsync(request), request.AdapterId));
                         break;
                     case StopCommand stop:
-                        pending.Add(ReplyAsync(stop.Id, async () => { await session.StopAsync().ConfigureAwait(false); return true; }));
+                        var target = IpcConvert.OptionalAdapterId(stop.AdapterId);
+                        pending.Add(ReplyAsync(stop.Id,
+                            async () => { await session.StopAsync(target).ConfigureAwait(false); return true; }, target));
                         break;
                     case SetReservationsCommand set:
                         var map = IpcConvert.ToMap(set.Reservations);

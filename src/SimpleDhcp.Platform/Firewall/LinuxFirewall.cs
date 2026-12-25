@@ -15,7 +15,9 @@ internal sealed class LinuxFirewall(ICommandRunner runner, string ufwConf, strin
         return commands.Count == 0 ? null : string.Join('\n', commands);
     }
 
-    public Task CloseAsync(CancellationToken c) => Task.CompletedTask;
+    public Task CloseAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
+
+    public Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c) => Task.CompletedTask;
 
     public static async Task<bool> IsFirewalldActiveAsync(ICommandRunner runner, string? systemctl, CancellationToken c)
     {

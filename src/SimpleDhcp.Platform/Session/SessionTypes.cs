@@ -32,7 +32,9 @@ public static class ErrorCodes
         PkexecMissing = "pkexec-missing", HelperLaunchFailed = "helper-launch-failed",
         HelperTimeout = "helper-timeout", HelperExited = "helper-exited",
         HelperPeerRejected = "helper-peer-rejected", ProtocolError = "protocol-error",
-        TooManyReservations = "too-many-reservations";
+        TooManyReservations = "too-many-reservations",
+        // 어댑터 여러 개
+        TooManyAdapters = "too-many-adapters", SubnetOverlap = "subnet-overlap", SameNetwork = "same-network";
 }
 
 public static class NoticeCodes
@@ -49,24 +51,34 @@ public static class NoticeCodes
 }
 
 /// <summary>
-/// 화면이 서버를 다루는 창구. 같은 프로세스의 <see cref="ServerSession"/>과 권한 프로세스를 거치는 클라이언트가 같이 쓴다.
+/// 화면이 서버를 다루는 창구. 같은 프로세스의 <see cref="ServerManager"/>와 권한 프로세스를 거치는 클라이언트가 같이 쓴다.
 /// 이벤트는 작업 스레드에서 온다. 실패는 예외가 아니라 false와 <see cref="Error"/>로 알린다.
+/// 어댑터마다 서버가 하나씩 돌며, 이벤트의 첫 인자는 어댑터 ID다. 어댑터와 관계없는 알림과 오류는 null이다.
 /// </summary>
 public interface IServerControl : IAsyncDisposable
 {
-    SessionState State { get; }
-    event Action<SessionState>? StateChanged;
-    event Action<LeaseEvent>? LeaseChanged;
+    /// <summary>Stopped가 아닌 어댑터들의 상태.</summary>
+    IReadOnlyDictionary<string, SessionState> States { get; }
+    /// <summary>모르는 어댑터는 Stopped다.</summary>
+    SessionState GetState(string adapterId);
+    event Action<string, SessionState>? StateChanged;
+    event Action<string, LeaseEvent>? LeaseChanged;
     /// <summary>요청 받음과 OFFER 보냄. 연결 진단용이며 빈도를 제한해서 낸다.</summary>
-    event Action<DhcpActivity>? Activity;
-    event Action<SessionNotice>? Notice;
-    event Action<SessionError>? Error;
+    event Action<string, DhcpActivity>? Activity;
+    event Action<string?, SessionNotice>? Notice;
+    event Action<string?, SessionError>? Error;
 
-    /// <summary>Running이 되면 true. 거부, 실패, 취소는 되돌린 뒤 false다.</summary>
+    /// <summary>
+    /// <see cref="SessionRequest.AdapterId"/>의 서버를 시작한다. 여러 시작은 부른 순서대로 하나씩 처리한다.
+    /// Running이 되면 true. 거부, 실패, 취소는 되돌린 뒤 false다.
+    /// </summary>
     Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default);
-    /// <summary>시작 중이면 취소하고, 동작 중이면 중지하고 복원한다. cancel은 기다림만 끊는다.</summary>
-    Task StopAsync(CancellationToken cancel = default);
+    /// <summary>
+    /// 시작 중이면 취소하고, 동작 중이면 중지하고 복원한다. adapterId가 null이면 모든 어댑터다. cancel은 기다림만 끊는다.
+    /// </summary>
+    Task StopAsync(string? adapterId = null, CancellationToken cancel = default);
+    /// <summary>예약 전체를 받아 어댑터마다 그 대역에 드는 것만 적용한다.</summary>
     Task<bool> SetReservationsAsync(IReadOnlyDictionary<MacAddress, IPAddress> reservations, CancellationToken cancel = default);
-    /// <summary>남은 복원 파일과 방화벽 규칙을 되돌린다. 중지 상태에서만 된다.</summary>
+    /// <summary>남은 복원 파일과 방화벽 규칙을 되돌린다. 모든 어댑터가 중지 상태일 때만 된다.</summary>
     Task<bool> RestoreAsync(CancellationToken cancel = default);
 }

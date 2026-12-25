@@ -87,7 +87,7 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void OnLeaseChanged(LeaseEvent e) => _deps.Post(() =>
+    private void OnLeaseChanged(string adapterId, LeaseEvent e) => _deps.Post(() =>
     {
         if (_disposed) return;
         Diagnose(e);

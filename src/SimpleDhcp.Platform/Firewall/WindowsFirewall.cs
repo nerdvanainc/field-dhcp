@@ -3,7 +3,7 @@ using SimpleDhcp.Core;
 
 namespace SimpleDhcp.Platform;
 
-/// <summary>netsh 규칙 하나를 고정된 이름으로 다룬다. 출력은 언어에 따라 달라 종료 코드만 본다.</summary>
+/// <summary>netsh 규칙 하나를 정해진 이름으로 다룬다. 출력은 언어에 따라 달라 종료 코드만 본다.</summary>
 internal sealed class WindowsFirewallRule(ICommandRunner runner, string netsh, string name)
 {
     public async Task AddAsync(IReadOnlyList<string> settings, CancellationToken c)
@@ -27,22 +27,38 @@ internal sealed class WindowsFirewallRule(ICommandRunner runner, string netsh, s
         => runner.RunAsync(netsh, ["advfirewall", "firewall", verb, "rule", $"name={name}", .. extra], c);
 }
 
+/// <summary>규칙은 어댑터별이다. 이름 뒤에 어댑터 ID를 붙여 자기 규칙만 지울 수 있게 한다.</summary>
 internal sealed class WindowsFirewall(ICommandRunner runner, string netsh, string program) : IFirewall
 {
+    /// <summary>접두사이며, 어댑터를 나누기 전 버전이 쓰던 이름이기도 하다.</summary>
     public const string ServerRule = "SimpleDhcp-DHCP-Server", ProbeRule = "SimpleDhcp-DHCP-Probe";
+
+    public static string RuleName(string prefix, string adapterId) => $"{prefix}-{adapterId}";
 
     public async Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c)
     {
         // 장비의 요청은 브로드캐스트, 갱신은 서버 주소로 온다. 이 둘만 열어 다른 어댑터를 뺀다
-        await new WindowsFirewallRule(runner, netsh, ServerRule).AddAsync(
+        await Rule(RuleName(ServerRule, a.Id)).AddAsync(
             ["localport=67", $"localip={serverAddress},255.255.255.255", $"program={program}", "profile=any", "enable=yes"], c)
             .ConfigureAwait(false);
         return null;
     }
 
-    public async Task CloseAsync(CancellationToken c)
+    public async Task CloseAsync(string adapterId, CancellationToken c)
     {
-        await new WindowsFirewallRule(runner, netsh, ServerRule).RemoveAsync(c).ConfigureAwait(false);
-        await new WindowsFirewallRule(runner, netsh, ProbeRule).RemoveAsync(c).ConfigureAwait(false);
+        await Rule(RuleName(ServerRule, adapterId)).RemoveAsync(c).ConfigureAwait(false);
+        await Rule(RuleName(ProbeRule, adapterId)).RemoveAsync(c).ConfigureAwait(false);
     }
+
+    public Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c)
+    {
+        // netsh에는 와일드카드 삭제가 없고 출력은 언어에 따라 달라 읽을 수 없다. 이름을 만들어 하나씩 지운다
+        var names = adapterIds.Distinct()
+            .SelectMany(id => new[] { RuleName(ServerRule, id), RuleName(ProbeRule, id) })
+            .Prepend(ProbeRule).Prepend(ServerRule);
+        // netsh는 하나에 시간이 걸려 함께 돌린다
+        return Task.WhenAll(names.Select(n => Rule(n).RemoveAsync(c)).ToList());
+    }
+
+    private WindowsFirewallRule Rule(string name) => new(runner, netsh, name);
 }

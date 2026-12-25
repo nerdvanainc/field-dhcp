@@ -69,9 +69,12 @@ public interface IRestoreStore
 {
     string FilePath { get; }
     bool Exists { get; }
-    SavedAddress? Load();
+    /// <summary>어댑터별 항목. 파일이 없으면 비어 있다.</summary>
+    IReadOnlyList<SavedAddress> Load();
+    /// <summary>그 어댑터의 항목을 더하거나 바꾼다. 다른 어댑터의 항목은 남는다.</summary>
     void Save(SavedAddress saved);
-    void Delete();
+    /// <summary>그 어댑터의 항목을 지운다. 마지막 항목이면 파일을 지운다.</summary>
+    void Delete(string adapterId);
     /// <summary>다른 프로세스가 서버를 돌리고 있으면 null.</summary>
     IDisposable? TryLock();
 }
@@ -80,7 +83,10 @@ public interface IFirewall
 {
     /// <summary>반환값은 사용자에게 보일 안내(Linux의 허용 명령). 없으면 null.</summary>
     Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c);
-    Task CloseAsync(CancellationToken c);
+    /// <summary>그 어댑터의 규칙만 지운다.</summary>
+    Task CloseAsync(string adapterId, CancellationToken c);
+    /// <summary>강제 종료로 남은 규칙과 예전 이름의 규칙을 지운다. 동작 중인 서버가 없을 때만 부른다.</summary>
+    Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c);
 }
 
 public interface IDhcpTransport : IAsyncDisposable
@@ -88,6 +94,8 @@ public interface IDhcpTransport : IAsyncDisposable
     /// <summary>선택한 어댑터로 들어온 다른 장비의 요청만 돌려준다. 한 번만 부른다.</summary>
     IAsyncEnumerable<byte[]> ReceiveAsync(CancellationToken c);
     Task SendAsync(byte[] data, IPEndPoint to, CancellationToken c);
+    /// <summary>이 어댑터로 들어온 BOOTP 요청의 xid. PC 자신의 것도 포함한다. 같은 망 검사에 쓴다.</summary>
+    event Action<uint>? RequestSeen;
 }
 
 /// <summary>Unknown은 확인하지 못한 것이며 "서버 없음"이 아니다.</summary>
@@ -97,7 +105,8 @@ public sealed record OtherServerResult(OtherServerStatus Status, IPAddress? Serv
 
 public interface IOtherServerDetector
 {
-    Task<OtherServerResult> FindAsync(AdapterInfo a, CancellationToken c);
+    /// <param name="xid">보낼 DISCOVER의 xid.</param>
+    Task<OtherServerResult> FindAsync(AdapterInfo a, uint xid, CancellationToken c);
 }
 
 public interface IPortOwner

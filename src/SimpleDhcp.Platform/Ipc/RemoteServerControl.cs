@@ -24,48 +24,100 @@ internal sealed class RemoteServerControl(
         public volatile bool Closing;
     }
 
+    /// <summary>아직 권한 프로세스에 보내지 않은 시작 요청.</summary>
+    private sealed class Pending(string adapterId, int failures)
+    {
+        public string AdapterId => adapterId;
+        /// <summary>요청할 때까지 있었던 실행 실패 수.</summary>
+        public int Failures => failures;
+        public bool Stopped; // _gate
+        /// <summary>진행 상태를 우리가 올렸으면 그 전의 상태.</summary>
+        public SessionState? Previous;
+    }
+
     private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(2);
 
     private readonly Lock _gate = new();
     // 명령을 보내는 순서를 지킨다. 시작 명령보다 중지 명령이 먼저 가면 안 된다
     private readonly SemaphoreSlim _send = new(1, 1);
+    // 아래는 _gate
     private Connection? _connection;
     private CancellationTokenSource? _connecting;
+    private readonly List<Pending> _starting = [];
+    private readonly Dictionary<string, SessionState> _states = [];
+    /// <summary>권한 요청 거절을 포함한 실행 실패 수. 기다리던 시작이 다시 묻지 않게 한다.</summary>
+    private int _launchFailures;
     private int _nextId;
     private bool _disposed;
-    private volatile SessionState _state = SessionState.Stopped;
 
-    public SessionState State => _state;
-    public event Action<SessionState>? StateChanged;
-    public event Action<LeaseEvent>? LeaseChanged;
-    public event Action<DhcpActivity>? Activity;
-    public event Action<SessionNotice>? Notice;
-    public event Action<SessionError>? Error;
+    public event Action<string, SessionState>? StateChanged;
+    public event Action<string, LeaseEvent>? LeaseChanged;
+    public event Action<string, DhcpActivity>? Activity;
+    public event Action<string?, SessionNotice>? Notice;
+    public event Action<string?, SessionError>? Error;
+
+    public IReadOnlyDictionary<string, SessionState> States
+    {
+        get { lock (_gate) return new Dictionary<string, SessionState>(_states); }
+    }
+
+    public SessionState GetState(string adapterId)
+    {
+        lock (_gate) return _states.GetValueOrDefault(adapterId);
+    }
 
     public async Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default)
     {
         if (request.Config.Reservations.Count > IpcConvert.MaxReservations)
         {
-            Fail(ErrorCodes.TooManyReservations, IpcConvert.MaxReservations.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Fail(request.AdapterId, ErrorCodes.TooManyReservations,
+                IpcConvert.MaxReservations.ToString(System.Globalization.CultureInfo.InvariantCulture));
             return false;
         }
-        var reply = await SendAsync(id => IpcConvert.ToCommand(id, request), launch: true, showProgress: true, cancel)
+        Pending pending;
+        bool launching;
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            _starting.Add(pending = new Pending(request.AdapterId, _launchFailures));
+            launching = _connection is null;
+        }
+        // 연결을 기다리는 동안에도 어댑터마다 진행 중임을 보인다
+        bool first;
+        lock (_gate) first = !_starting.Any(p => p != pending && p.AdapterId == request.AdapterId);
+        if (launching && first)
+        {
+            pending.Previous = GetState(request.AdapterId);
+            SetState(request.AdapterId, SessionState.Checking);
+        }
+        using var registration = cancel.Register(() => _ = StopAsync(request.AdapterId));
+        var reply = await SendAsync(id => IpcConvert.ToCommand(id, request), launch: true, pending, cancel)
             .ConfigureAwait(false);
-        if (reply is null) return false;
-        using var registration = cancel.Register(() => _ = StopAsync());
-        return await reply.ConfigureAwait(false);
+        return reply is not null && await reply.ConfigureAwait(false);
     }
 
     public async Task<bool> RestoreAsync(CancellationToken cancel = default)
     {
-        var reply = await SendAsync(id => new RestoreCommand(id), launch: true, showProgress: false, cancel).ConfigureAwait(false);
-        return reply is not null && await reply.WaitAsync(cancel).ConfigureAwait(false);
+        var reply = await SendAsync(id => new RestoreCommand(id), launch: true, null, cancel).ConfigureAwait(false);
+        if (reply is null || !await reply.WaitAsync(cancel).ConfigureAwait(false)) return false;
+        // 되돌릴 것이 남지 않았다. 앞의 권한 프로세스 때의 문제 상태는 새 프로세스가 모른다
+        foreach (var (id, state) in States)
+            if (state == SessionState.Faulted) SetState(id, SessionState.Stopped);
+        return true;
     }
 
-    public async Task StopAsync(CancellationToken cancel = default)
+    public async Task StopAsync(string? adapterId = null, CancellationToken cancel = default)
     {
-        CancelConnecting();
-        var reply = await SendAsync(id => new StopCommand(id), launch: false, showProgress: false, cancel).ConfigureAwait(false);
+        lock (_gate)
+        {
+            foreach (var pending in _starting)
+                if (adapterId is null || pending.AdapterId == adapterId) pending.Stopped = true;
+            // 기다리는 다른 시작이 있으면 권한 요청은 그대로 둔다
+            if (adapterId is null || (_starting.Count > 0 && _starting.All(p => p.Stopped))) _ = _connecting?.CancelAsync();
+            // 연결이 없으면 동작 중인 것도 없다. 보내지 않은 시작은 위의 표시로 그친다
+            if (_connection is null) return;
+        }
+        var reply = await SendAsync(id => new StopCommand(id, adapterId), launch: false, null, cancel).ConfigureAwait(false);
         if (reply is not null) await reply.WaitAsync(cancel).ConfigureAwait(false);
     }
 
@@ -73,42 +125,45 @@ internal sealed class RemoteServerControl(
     {
         if (reservations.Count > IpcConvert.MaxReservations)
         {
-            Fail(ErrorCodes.TooManyReservations, IpcConvert.MaxReservations.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Fail(null, ErrorCodes.TooManyReservations,
+                IpcConvert.MaxReservations.ToString(System.Globalization.CultureInfo.InvariantCulture));
             return false;
         }
         var list = IpcConvert.ToDto(reservations);
-        var reply = await SendAsync(id => new SetReservationsCommand(id, list), launch: false, showProgress: false, cancel)
+        var reply = await SendAsync(id => new SetReservationsCommand(id, list), launch: false, null, cancel)
             .ConfigureAwait(false);
         // 연결이 없으면 다음 시작 요청에 실려 간다
         return reply is null || await reply.WaitAsync(cancel).ConfigureAwait(false);
     }
 
-    private void CancelConnecting()
-    {
-        lock (_gate) _ = _connecting?.CancelAsync();
-    }
-
-    /// <summary>명령을 쓰고 응답을 기다릴 Task를 돌려준다. 보낼 곳이 없으면 null.</summary>
-    private async Task<Task<bool>?> SendAsync(Func<int, IpcCommand> create, bool launch, bool showProgress, CancellationToken cancel)
+    /// <summary>명령을 쓰고 응답을 기다릴 Task를 돌려준다. 보낼 곳이 없거나 그만둔 시작이면 null.</summary>
+    private async Task<Task<bool>?> SendAsync(Func<int, IpcCommand> create, bool launch, Pending? start, CancellationToken cancel)
     {
         await _send.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        var sending = false;
         try
         {
             Connection? link;
             lock (_gate) link = _connection;
             if (link is null)
             {
-                if (!launch || _disposed) return null;
-                link = await ConnectAsync(showProgress, cancel).ConfigureAwait(false);
+                if (!launch) return null;
+                lock (_gate)
+                    // 앞의 요청에서 거절당했으면 다시 묻지 않는다
+                    if (_disposed || start is { Stopped: true } || (start is not null && start.Failures != _launchFailures))
+                        return null;
+                // 시작의 취소는 StopAsync로 이어져 있어 여기서는 복원 명령의 것만 연결에 건다
+                link = await ConnectAsync(start is null ? cancel : CancellationToken.None).ConfigureAwait(false);
                 if (link is null) return null;
             }
             var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int id;
             lock (_gate)
             {
-                if (_connection != link) return null;
+                if (_connection != link || start is { Stopped: true }) return null;
                 id = ++_nextId;
                 link.Pending[id] = reply;
+                sending = true;
             }
             try
             {
@@ -124,20 +179,24 @@ internal sealed class RemoteServerControl(
         }
         finally
         {
+            if (start is not null)
+            {
+                lock (_gate) _starting.Remove(start);
+                // 보내지 않고 그만두면 올려 둔 진행 상태를 되돌린다
+                if (!sending && start.Previous is { } previous) SetState(start.AdapterId, previous);
+            }
             _send.Release();
         }
     }
 
-    private async Task<Connection?> ConnectAsync(bool showProgress, CancellationToken cancel)
+    private async Task<Connection?> ConnectAsync(CancellationToken cancel)
     {
-        var previous = _state;
         using var connecting = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         lock (_gate)
         {
             if (_disposed) return null;
             _connecting = connecting;
         }
-        if (showProgress) SetState(SessionState.Checking);
         HelperLink result;
         try
         {
@@ -145,7 +204,6 @@ internal sealed class RemoteServerControl(
         }
         catch (OperationCanceledException)
         {
-            SetState(previous);
             return null;
         }
         catch (Exception e)
@@ -160,9 +218,10 @@ internal sealed class RemoteServerControl(
         if (result.Stream is null || connecting.IsCancellationRequested)
         {
             if (result.Stream is not null) await result.Stream.DisposeAsync().ConfigureAwait(false);
-            SetState(previous);
-            if (result.Error is { } error) Raise(Error, error);
-            else if (!connecting.IsCancellationRequested) Tell(NoticeCodes.ElevationCancelled);
+            if (connecting.IsCancellationRequested && result.Error is null) return null;
+            lock (_gate) _launchFailures++;
+            if (result.Error is { } error) Raise(Error, (string?)null, error);
+            else Tell(NoticeCodes.ElevationCancelled);
             return null;
         }
         var link = new Connection(result.Stream);
@@ -183,7 +242,7 @@ internal sealed class RemoteServerControl(
         {
             System.Diagnostics.Trace.TraceWarning("Protocol violation: {0}", e.Message);
             violated = true;
-            Fail(ErrorCodes.ProtocolError);
+            Fail(null, ErrorCodes.ProtocolError);
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
         {
@@ -197,25 +256,27 @@ internal sealed class RemoteServerControl(
         switch (message)
         {
             case StateMessage state:
-                SetState(IpcConvert.Name<SessionState>(state.State));
-                if (state.ReplyTo is not { } id) break;
+                SetState(IpcConvert.AdapterId(state.AdapterId), IpcConvert.Name<SessionState>(state.State));
+                break;
+            case ReplyMessage answer:
                 TaskCompletionSource<bool>? reply;
-                lock (_gate) link.Pending.Remove(id, out reply);
-                reply?.TrySetResult(state.Ok);
+                lock (_gate) link.Pending.Remove(answer.ReplyTo, out reply);
+                reply?.TrySetResult(answer.Ok);
                 break;
             case LeaseMessage lease:
                 IPAddress? other = lease.OtherServer is null ? null : IpcConvert.Address(lease.OtherServer);
-                Raise(LeaseChanged, new LeaseEvent(IpcConvert.Name<LeaseEventKind>(lease.Kind),
+                Raise(LeaseChanged, IpcConvert.AdapterId(lease.AdapterId), new LeaseEvent(IpcConvert.Name<LeaseEventKind>(lease.Kind),
                     lease.Lease is null ? null : IpcConvert.FromDto(lease.Lease), other));
                 break;
             case ActivityMessage activity:
-                Raise(Activity, new DhcpActivity(IpcConvert.Name<DhcpActivityKind>(activity.Kind), IpcConvert.Mac(activity.Mac)));
+                Raise(Activity, IpcConvert.AdapterId(activity.AdapterId),
+                    new DhcpActivity(IpcConvert.Name<DhcpActivityKind>(activity.Kind), IpcConvert.Mac(activity.Mac)));
                 break;
             case NoticeMessage notice:
-                Raise(Notice, new SessionNotice(notice.Code, Args(notice.Args)));
+                Raise(Notice, IpcConvert.OptionalAdapterId(notice.AdapterId), new SessionNotice(notice.Code, Args(notice.Args)));
                 break;
             case ErrorMessage error:
-                Raise(Error, new SessionError(error.Code, Args(error.Args)));
+                Raise(Error, IpcConvert.OptionalAdapterId(error.AdapterId), new SessionError(error.Code, Args(error.Args)));
                 break;
             default:
                 throw new IpcProtocolException("Unexpected message");
@@ -232,20 +293,22 @@ internal sealed class RemoteServerControl(
     private void OnClosed(Connection link, bool violated)
     {
         TaskCompletionSource<bool>[] waiting;
+        string[] active;
         lock (_gate)
         {
             if (_connection == link) _connection = null;
             waiting = [.. link.Pending.Values];
             link.Pending.Clear();
+            active = [.. _states.Keys];
         }
         if (!link.Closing)
         {
             var pending = RestorePending();
-            if (_state != SessionState.Stopped || waiting.Length > 0 || pending)
+            if (active.Length > 0 || waiting.Length > 0 || pending)
             {
                 // 잘못된 메시지로 끊은 것이면 이유는 이미 알렸다
-                if (!violated) Fail(ErrorCodes.HelperExited);
-                SetState(pending ? SessionState.Faulted : SessionState.Stopped);
+                if (!violated) Fail(null, ErrorCodes.HelperExited);
+                foreach (var id in active) SetState(id, pending ? SessionState.Faulted : SessionState.Stopped);
                 if (pending) Tell(NoticeCodes.RestorePending, restorePath);
             }
         }
@@ -265,7 +328,11 @@ internal sealed class RemoteServerControl(
             if (_disposed) return;
             _disposed = true;
         }
-        CancelConnecting();
+        lock (_gate)
+        {
+            foreach (var pending in _starting) pending.Stopped = true;
+            _ = _connecting?.CancelAsync();
+        }
         Connection? link = null;
         try
         {
@@ -287,30 +354,31 @@ internal sealed class RemoteServerControl(
 
     private async Task StopAndGetAsync()
     {
-        var reply = await SendAsync(id => new StopCommand(id), launch: false, showProgress: false, CancellationToken.None)
+        var reply = await SendAsync(id => new StopCommand(id), launch: false, null, CancellationToken.None)
             .ConfigureAwait(false);
         if (reply is not null) await reply.ConfigureAwait(false);
     }
 
-    private void SetState(SessionState state)
+    private void SetState(string adapterId, SessionState state)
     {
         lock (_gate)
         {
-            if (_state == state) return;
-            _state = state;
+            if (_states.GetValueOrDefault(adapterId) == state) return;
+            if (state == SessionState.Stopped) _states.Remove(adapterId);
+            else _states[adapterId] = state;
         }
-        Raise(StateChanged, state);
+        Raise(StateChanged, adapterId, state);
     }
 
-    private void Tell(string code, params string[] args) => Raise(Notice, new SessionNotice(code, args));
+    private void Tell(string code, params string[] args) => Raise(Notice, (string?)null, new SessionNotice(code, args));
 
-    private void Fail(string code, params string[] args) => Raise(Error, new SessionError(code, args));
+    private void Fail(string? adapterId, string code, params string[] args) => Raise(Error, adapterId, new SessionError(code, args));
 
-    private static void Raise<T>(Action<T>? handler, T value)
+    private static void Raise<TId, T>(Action<TId, T>? handler, TId id, T value)
     {
         try
         {
-            handler?.Invoke(value);
+            handler?.Invoke(id, value);
         }
         catch (Exception e)
         {

@@ -15,11 +15,12 @@ public sealed class ServerSessionTests : IAsyncLifetime
     public ValueTask DisposeAsync() => _rig.DisposeAsync();
 
     private Steps Steps => _rig.Steps;
-    private ServerSession Session => _rig.Session;
+    private ServerManager Session => _rig.Session;
+    private SessionState State => _rig.Session.GetState(Sample.WinId);
     private Task<bool> Start(SessionRequest? request = null) => Session.StartAsync(request ?? Rig.Request());
     private void AssertCleanStop()
     {
-        Assert.Equal(SessionState.Stopped, Session.State);
+        Assert.Equal(SessionState.Stopped, State);
         Assert.Null(_rig.Store.Saved);
         Assert.False(_rig.Store.Locked);
         Assert.All(_rig.Transports, t => Assert.True(t.Disposed));
@@ -106,7 +107,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         // 주소 복원에 실패하면 복원 파일을 남긴다
         Assert.Equal(step == "restore" ? 0 : 1, Steps.Count("delete"));
         Assert.Equal(step is "restore" or "delete", _rig.Store.Saved is not null);
-        Assert.Equal(step == "transport-dispose" ? SessionState.Stopped : SessionState.Faulted, Session.State);
+        Assert.Equal(step == "transport-dispose" ? SessionState.Stopped : SessionState.Faulted, State);
         Assert.False(_rig.Store.Locked);
     }
 
@@ -119,7 +120,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Assert.Equal(ErrorCodes.RestoreFailed, Assert.Single(_rig.Errors));
 
         Assert.False(await Session.RestoreAsync());
-        Assert.Equal(SessionState.Faulted, Session.State);
+        Assert.Equal(SessionState.Faulted, State);
         Steps.Fail.Clear();
         Assert.True(await Session.RestoreAsync());
         Assert.Equal(NoticeCodes.Restored, _rig.Notices[^1]);
@@ -135,7 +136,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Assert.False(await Session.RestoreAsync());
         Assert.False(await Start());
         Assert.Equal([ErrorCodes.AlreadyRunning, ErrorCodes.AlreadyRunning], _rig.Errors);
-        Assert.Equal(SessionState.Running, Session.State);
+        Assert.Equal(SessionState.Running, State);
         Assert.Equal(0, Steps.Count("restore"));
     }
 
@@ -181,7 +182,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Steps.Fail[step] = new InvalidDataException("boom");
         Assert.False(await Start());
         Assert.Equal(code, Assert.Single(_rig.Errors));
-        Assert.Equal(SessionState.Faulted, Session.State);
+        Assert.Equal(SessionState.Faulted, State);
         Assert.NotNull(_rig.Store.Saved);
         Assert.Equal(0, Steps.Count("detect"));
         Assert.Equal(0, Steps.Count("save"));
@@ -299,18 +300,18 @@ public sealed class ServerSessionTests : IAsyncLifetime
         await _rig.Until(() => _rig.Leases.Count == 1);
         Assert.Contains(NoticeCodes.SendFailed, _rig.Notices);
         Assert.Single(_rig.Transport.Sent);
-        Assert.Equal(SessionState.Running, Session.State);
+        Assert.Equal(SessionState.Running, State);
     }
 
     [Fact]
     public async Task 구독자의_예외는_서버를_멈추지_않는다()
     {
-        Session.LeaseChanged += _ => throw new InvalidOperationException("subscriber");
+        Session.LeaseChanged += (_, _) => throw new InvalidOperationException("subscriber");
         Assert.True(await Start());
         _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Request, Server, Offered));
         _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Request, Server, Offered));
         await _rig.Until(() => _rig.Transport.Sent.Count == 2);
-        Assert.Equal(SessionState.Running, Session.State);
+        Assert.Equal(SessionState.Running, State);
     }
 
     [Fact]
@@ -352,7 +353,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Assert.Contains(NoticeCodes.LinkUp, _rig.Notices);
         Assert.Equal(2, Steps.Count("apply"));
         Assert.Equal(1, Steps.Count("transport"));
-        Assert.Equal(SessionState.Running, Session.State);
+        Assert.Equal(SessionState.Running, State);
     }
 
     [Fact]
@@ -375,7 +376,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         _rig.Adapters.Set(Sample.Adapter());
         await _rig.Until(() => Steps.Count("apply") >= 4, Tick);
         Assert.Equal(1, _rig.Notices.Count(n => n == NoticeCodes.AddressReapplyFailed));
-        Assert.Equal(SessionState.Running, Session.State);
+        Assert.Equal(SessionState.Running, State);
     }
 
     [Fact]
@@ -421,7 +422,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Assert.Equal(1, _rig.Notices.Count(n => n == NoticeCodes.TransportRecreateFailed));
         Steps.Fail.Clear();
         await _rig.Until(() => _rig.Notices.Contains(NoticeCodes.TransportRecreated), Tick);
-        Assert.Equal(SessionState.Running, Session.State);
+        Assert.Equal(SessionState.Running, State);
         Assert.Empty(_rig.Errors);
     }
 
@@ -446,7 +447,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Steps.HangAt = "close";
         using var release = new CancellationTokenSource();
         var firewall = new SlowFirewall(release.Token);
-        var session = new ServerSession(_rig.Dependencies() with { Firewall = firewall });
+        var session = new ServerManager(_rig.Dependencies() with { Firewall = firewall });
         var restore = session.RestoreAsync();
         await firewall.Entered.Task;
         var dispose = session.DisposeAsync().AsTask();
@@ -461,7 +462,8 @@ public sealed class ServerSessionTests : IAsyncLifetime
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c) => Task.FromResult<string?>(null);
-        public async Task CloseAsync(CancellationToken c)
+        public Task CloseAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
+        public async Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c)
         {
             Entered.TrySetResult();
             await Task.Delay(Timeout.Infinite, release).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);

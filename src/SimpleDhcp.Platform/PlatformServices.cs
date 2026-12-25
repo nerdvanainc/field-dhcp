@@ -18,13 +18,15 @@ public static class PlatformServices
         : "/var/lib/simple-dhcp/restore.json";
 
     /// <summary>같은 프로세스에서 쓰는 서버. 이미 관리자/root여야 한다.</summary>
-    public static ServerSession CreateServerSession()
+    public static ServerManager CreateServerManager()
     {
         var runner = CreateCommandRunner();
-        return new ServerSession(new SessionDependencies(
+        // 수신 소켓은 어댑터들이 나누어 쓴다
+        var listeners = new DhcpListeners();
+        return new ServerManager(new SessionDependencies(
             CreateAdapterProvider(), CreateAddressConfigurator(runner), CreateFirewall(runner),
             CreateOtherServerDetector(runner), CreatePortOwner(), CreateRestoreStore(),
-            CreateTransport, CreateArpProbe, TimeProvider.System));
+            (adapter, address) => CreateTransport(adapter, address, listeners), CreateArpProbe, TimeProvider.System));
     }
 
     /// <summary>
@@ -75,9 +77,9 @@ public static class PlatformServices
     }
 
     /// <summary>서버 주소가 어댑터에 있어야 한다. 67번을 다른 프로그램이 쓰면 SocketException.</summary>
-    public static IDhcpTransport CreateTransport(AdapterInfo adapter, IPAddress serverAddress)
-        => new DhcpTransport(new DhcpTransportOptions(IPAddress.Any, ServerPort, serverAddress, adapter.Index,
-            OperatingSystem.IsLinux() ? adapter.Id : null, OwnMacs(adapter)));
+    private static DhcpTransport CreateTransport(AdapterInfo adapter, IPAddress serverAddress, DhcpListeners listeners)
+        => new(new DhcpTransportOptions(IPAddress.Any, ServerPort, serverAddress, adapter.Index,
+            OperatingSystem.IsLinux() ? adapter.Id : null, OwnMacs(adapter)), listeners);
 
     public static IOtherServerDetector CreateOtherServerDetector(ICommandRunner runner)
     {

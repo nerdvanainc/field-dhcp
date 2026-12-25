@@ -137,6 +137,67 @@ public class TransportTests
         Assert.Contains(e.SocketErrorCode, new[] { SocketError.AddressAlreadyInUse, SocketError.AccessDenied });
     }
 
+    private static int FreePort()
+    {
+        using var temp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        return ((IPEndPoint)temp.Client.LocalEndPoint!).Port;
+    }
+
+    private static DhcpTransport Shared(DhcpListeners listeners, string server, int index, int port) => new(
+        new DhcpTransportOptions(IPAddress.Loopback, port, IPAddress.Parse(server), index, null,
+            new HashSet<MacAddress> { Sample.Mac }, Pin: false), listeners);
+
+    [Fact]
+    public async Task 둘째_세션은_우리_소켓_때문에_실패하지_않고_자기_어댑터의_요청만_받는다()
+    {
+        var listeners = new DhcpListeners();
+        var port = FreePort();
+        await using var first = Shared(listeners, "127.0.0.1", LoopbackIndex, port);
+        await using var second = Shared(listeners, "127.0.0.2", 9999, port);
+        Assert.Equal(port, second.LocalPort);
+        using var timeout = new CancellationTokenSource(5000);
+        using var quiet = new CancellationTokenSource(500);
+        var other = FirstAsync(second, quiet.Token);
+        await SendTo(port, Request(Device, 7));
+        Assert.Equal(Request(Device, 7), await FirstAsync(first, timeout.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => other);
+    }
+
+    [Fact]
+    public async Task 수신_소켓은_하나를_나누어_쓰고_마지막이_닫힐_때_닫는다()
+    {
+        var listeners = new DhcpListeners();
+        var port = FreePort();
+        var first = Shared(listeners, "127.0.0.1", 9999, port);
+        await using var second = Shared(listeners, "127.0.0.2", LoopbackIndex, port);
+        Assert.Equal(1, listeners.Count);
+        await first.DisposeAsync();
+        using var timeout = new CancellationTokenSource(5000);
+        var receive = FirstAsync(second, timeout.Token);
+        await SendTo(port, Request(Device));
+        Assert.NotEmpty(await receive);
+        await second.DisposeAsync();
+        Assert.Equal(0, listeners.Count);
+        // 모두 닫으면 다시 남의 프로그램을 검사한다
+        using var other = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        other.Bind(new IPEndPoint(IPAddress.Loopback, port));
+        Assert.Throws<SocketException>(() => Shared(listeners, "127.0.0.1", LoopbackIndex, port));
+        Assert.Equal(0, listeners.Count);
+    }
+
+    [Fact]
+    public async Task PC_자신의_요청은_넘기지_않지만_xid는_알린다()
+    {
+        await using var transport = Create();
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<uint>();
+        transport.RequestSeen += seen.Enqueue;
+        using var timeout = new CancellationTokenSource(5000);
+        var receive = FirstAsync(transport, timeout.Token);
+        await SendTo(transport.LocalPort, Request(Sample.Mac, 41), Request(Device, 42, op: 2), Request(Device, 43));
+        Assert.Equal(Request(Device, 43), await receive);
+        Assert.Equal([41u, 43u], seen);
+    }
+
     [Fact]
     public void 두_소켓에_겹쳐_온_같은_자료는_한_번만_넘긴다()
     {

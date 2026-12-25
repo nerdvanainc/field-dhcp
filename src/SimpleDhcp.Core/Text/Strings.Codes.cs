@@ -34,6 +34,10 @@ public static partial class Strings
         ("error.protocol-error", ("권한 작업 프로세스와의 통신이 잘못되었습니다.", "Communication with the privileged process failed.")),
         ("error.too-many-reservations", ("예약은 {0}개까지 가능합니다.", "At most {0} reservations are supported.")),
 
+        ("error.too-many-adapters", ("어댑터는 {0}개까지 동시에 켤 수 있습니다.", "At most {0} adapters can run at the same time.")),
+        ("error.subnet-overlap", ("{0}의 대역({1})과 겹칩니다. 어댑터마다 다른 대역의 IP를 지정하세요.", "The subnet overlaps with {0} ({1}). Give each adapter a different subnet.")),
+        ("error.same-network", ("{0}과(와) 같은 망에 연결되어 있어 시작하지 않았습니다. 두 어댑터를 서로 다른 스위치에 연결하세요.", "This adapter is on the same network as {0}, so it was not started. Connect the two adapters to separate switches.")),
+
         ("notice.restored-leftover", ("이전 실행에서 남은 설정을 되돌렸습니다: {0}", "Restored settings left by an earlier run: {0}")),
         ("notice.restored", ("PC의 설정을 되돌렸습니다: {0}", "Restored the PC's settings: {0}")),
         ("notice.nothing-to-restore", ("되돌릴 것이 없습니다.", "Nothing to restore.")),

@@ -14,14 +14,19 @@ namespace SimpleDhcp.App.Tests;
 
 internal sealed class FakeControl : IServerControl
 {
+    /// <summary>마지막으로 시작을 요청한 어댑터.</summary>
+    public string AdapterId = "eth";
     public SessionState State { get; private set; }
-    public event Action<SessionState>? StateChanged;
-    public event Action<LeaseEvent>? LeaseChanged;
-    public event Action<SessionNotice>? Notice;
-    public event Action<SessionError>? Error;
-    public event Action<DhcpActivity>? Activity;
+    public IReadOnlyDictionary<string, SessionState> States
+        => State == SessionState.Stopped ? new Dictionary<string, SessionState>() : new() { [AdapterId] = State };
+    public SessionState GetState(string adapterId) => adapterId == AdapterId ? State : SessionState.Stopped;
+    public event Action<string, SessionState>? StateChanged;
+    public event Action<string, LeaseEvent>? LeaseChanged;
+    public event Action<string?, SessionNotice>? Notice;
+    public event Action<string?, SessionError>? Error;
+    public event Action<string, DhcpActivity>? Activity;
 
-    public void Seen(DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(new DhcpActivity(kind, mac));
+    public void Seen(DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(AdapterId, new DhcpActivity(kind, mac));
 
     public readonly List<SessionRequest> Starts = [];
     public readonly List<IReadOnlyDictionary<MacAddress, IPAddress>> Reservations = [];
@@ -34,12 +39,12 @@ internal sealed class FakeControl : IServerControl
     public void Set(SessionState state)
     {
         State = state;
-        StateChanged?.Invoke(state);
+        StateChanged?.Invoke(AdapterId, state);
     }
 
-    public void Lease(LeaseEventKind kind, Lease? lease) => LeaseChanged?.Invoke(new LeaseEvent(kind, lease, null));
-    public void Tell(string code, params string[] args) => Notice?.Invoke(new SessionNotice(code, args));
-    public void Fail(string code, params string[] args) => Error?.Invoke(new SessionError(code, args));
+    public void Lease(LeaseEventKind kind, Lease? lease) => LeaseChanged?.Invoke(AdapterId, new LeaseEvent(kind, lease, null));
+    public void Tell(string code, params string[] args) => Notice?.Invoke(AdapterId, new SessionNotice(code, args));
+    public void Fail(string code, params string[] args) => Error?.Invoke(AdapterId, new SessionError(code, args));
 
     /// <summary>오류 하나를 내고 실패하는 시작.</summary>
     public void Reject(string code, params string[] args) => OnStart.Enqueue(_ =>
@@ -52,13 +57,14 @@ internal sealed class FakeControl : IServerControl
     public async Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default)
     {
         Starts.Add(request);
+        AdapterId = request.AdapterId;
         Set(SessionState.Checking);
         if (OnStart.Count > 0) return await OnStart.Dequeue()(request);
         Set(SessionState.Running);
         return true;
     }
 
-    public Task StopAsync(CancellationToken cancel = default)
+    public Task StopAsync(string? adapterId = null, CancellationToken cancel = default)
     {
         Stops++;
         if (State != SessionState.Stopped) Set(SessionState.Stopped);
@@ -104,13 +110,13 @@ internal sealed class FakeRestore : IRestoreStore
     public bool Exists { get; set; }
     public Exception? LoadError;
     public int Deletes;
-    public SavedAddress? Load()
+    public IReadOnlyList<SavedAddress> Load()
     {
         if (LoadError is not null) throw LoadError;
-        return Exists ? new SavedAddress("eth", "Ethernet", AddressMethod.WindowsTemporary, [], null) : null;
+        return Exists ? [new SavedAddress("eth", "Ethernet", AddressMethod.WindowsTemporary, [], null)] : [];
     }
     public void Save(SavedAddress saved) { }
-    public void Delete() => Deletes++;
+    public void Delete(string adapterId) => Deletes++;
     public IDisposable? TryLock() => null;
 }
 

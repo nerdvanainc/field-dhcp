@@ -7,7 +7,7 @@ using SimpleDhcp.Core.Dhcp;
 
 namespace SimpleDhcp.Platform;
 
-/// <summary>ServerSession이 쓰는 것 전부. 시험에서는 가짜를 넣는다.</summary>
+/// <summary>서버(ServerManager와 ServerSession)가 쓰는 것 전부. 시험에서는 가짜를 넣는다.</summary>
 public sealed record SessionDependencies(
     IAdapterProvider Adapters, IAddressConfigurator Addresses, IFirewall Firewall, IOtherServerDetector OtherServers,
     IPortOwner PortOwner, IRestoreStore Restore,
@@ -16,24 +16,41 @@ public sealed record SessionDependencies(
     TimeProvider Time);
 
 /// <summary>
+/// 어댑터 하나의 서버. 한 번 시작해서 끝나면 버린다.
 /// 검사 → 저장 → IP 적용 → 방화벽 → 수신의 순서와 되돌리기를 맡는다.
-/// 되돌리기는 취소하지 않으며, 한 단계가 실패해도 나머지를 계속한다. Dispose는 중지와 복원을 마친 뒤 끝난다.
+/// 되돌리기는 취소하지 않으며, 한 단계가 실패해도 나머지를 계속한다.
+/// 여러 어댑터에 걸친 일(잠금, 남은 복원, 시작 차례, 대역 겹침)은 <see cref="ServerManager"/>가 맡는다.
 /// </summary>
-public sealed class ServerSession(SessionDependencies deps) : IServerControl
+internal sealed class ServerSession
 {
     private const int ServerPort = 67;
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(2);
 
-    /// <summary>시작부터 되돌리기가 끝날 때까지의 상태 하나.</summary>
+    private readonly ServerManager host;
+    private readonly SessionDependencies deps;
+    private readonly Run _run;
+    private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _operation = new(1, 1);
+    private bool _ended; // _gate
+    private SessionState _state = SessionState.Stopped;
+
+    public ServerSession(ServerManager host, SessionDependencies deps, SessionRequest request, CancellationToken cancel)
+    {
+        this.host = host;
+        this.deps = deps;
+        _run = new Run(request, CancellationTokenSource.CreateLinkedTokenSource(cancel), deps.Time);
+        CancelToken = _run.Start.Token;
+    }
+
+    /// <summary>시작부터 되돌리기가 끝날 때까지의 상태.</summary>
     private sealed class Run(SessionRequest request, CancellationTokenSource start, TimeProvider time)
     {
         public ActivityThrottle Throttle { get; } = new(time);
         public SessionRequest Request { get; } = request;
         public CancellationTokenSource Start { get; } = start;
-        public IReadOnlyDictionary<MacAddress, IPAddress> Reservations = request.Config.Reservations; // _gate
+        public IReadOnlyDictionary<MacAddress, IPAddress> Reservations = InSubnet(request.Config, request.Config.Reservations); // _gate
         public DhcpEngine? Engine;
 
-        public IDisposable? Lock;
         public AdapterInfo Adapter = null!;
         public bool UseExisting;
         /// <summary>프로그램이 주소를 넣었는지. 넣은 주소만 다시 넣고 되돌린다.</summary>
@@ -41,6 +58,9 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         public SavedAddress? Saved;
         public bool FirewallOpened;
         public bool Running;
+
+        /// <summary>같은 망 검사. 시작이 끝날 때까지 지켜본다.</summary>
+        public NetworkProbes.Watch? Watch;
 
         public int Index;
         public IDhcpTransport? Transport;
@@ -57,55 +77,34 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         public TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    /// <summary>오류 코드를 들고 시작을 끝내는 예외.</summary>
-    private sealed class Failure(string code, params string[] args) : Exception(code)
+    public string AdapterId => _run.Request.AdapterId;
+    /// <summary>예약은 이 어댑터의 대역에 드는 것만 남긴 설정.</summary>
+    public DhcpServerConfig Config => _run.Request.Config with { Reservations = _run.Reservations };
+    public CancellationToken CancelToken { get; }
+
+    /// <summary>대역 검사를 통과해 자리를 잡았을 때의 어댑터 이름. 차례를 기다리는 동안은 null. 관리자가 잠금 안에서 쓴다.</summary>
+    public string? ClaimedName { get; set; }
+
+    /// <param name="prepare">검사 전에 관리자가 하는 일(차례 기다림, 잠금, 남은 복원, 대역 겹침).</param>
+    public async Task<bool> StartAsync(Func<CancellationToken, Task> prepare)
     {
-        public SessionError Error { get; } = new(code, args);
-        /// <summary>PC에 설정이 남았을 수 있다.</summary>
-        public bool Faulted { get; init; }
-    }
-
-    private readonly Lock _gate = new();
-    private readonly SemaphoreSlim _operation = new(1, 1);
-    private Run? _current;
-    private bool _disposed;
-    private volatile SessionState _state = SessionState.Stopped;
-
-    public SessionState State => _state;
-    public event Action<SessionState>? StateChanged;
-    public event Action<LeaseEvent>? LeaseChanged;
-    public event Action<DhcpActivity>? Activity;
-    public event Action<SessionNotice>? Notice;
-    public event Action<SessionError>? Error;
-
-    public async Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default)
-    {
-        Run? run = null;
-        lock (_gate)
-        {
-            if (_disposed) return false;
-            if (_current is null)
-                _current = run = new Run(request, CancellationTokenSource.CreateLinkedTokenSource(cancel), deps.Time);
-        }
-        if (run is null)
-        {
-            Fail(ErrorCodes.AlreadyRunning);
-            return false;
-        }
-
+        var run = _run;
+        var token = CancelToken;
         // 여기까지는 곧바로 중지를 부를 수 있게 동기로 하고, 나머지는 호출자를 막지 않는다
-        await Task.Yield();
         await _operation.WaitAsync().ConfigureAwait(false);
-        var token = run.Start.Token;
         try
         {
+            await Task.Yield();
             SetState(SessionState.Checking);
+            await prepare(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            run.Lock = deps.Restore.TryLock() ?? throw new Failure(ErrorCodes.AnotherInstance);
+            run.Watch = host.Probes.Begin(AdapterId);
             await CheckAsync(run, token).ConfigureAwait(false);
             SetState(SessionState.Starting);
             await ApplyAsync(run, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            // 늦게 도착한 검사 요청
+            CheckSameNetwork(run);
 
             run.Running = true;
             SetState(SessionState.Running);
@@ -119,67 +118,67 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
             await EndAsync(run, faulted: false).ConfigureAwait(false);
             return false;
         }
-        catch (Failure e)
+        catch (StartFailure e)
         {
-            Raise(Error, e.Error);
+            host.Raise(AdapterId, e.Error);
             await EndAsync(run, e.Faulted).ConfigureAwait(false);
             return false;
         }
         catch (Exception e)
         {
-            Fail(ErrorCodes.StartFailed, Reason(e));
+            Fail(ErrorCodes.StartFailed, ErrorText.Reason(e));
             await EndAsync(run, faulted: false).ConfigureAwait(false);
             return false;
         }
         finally
         {
+            run.Watch?.Dispose();
             _operation.Release();
         }
     }
 
+    private static void CheckSameNetwork(Run run)
+    {
+        if (run.Watch?.SeenOn is { } other) throw new StartFailure(ErrorCodes.SameNetwork, other);
+    }
+
     private async Task CheckAsync(Run run, CancellationToken token)
     {
-        if (deps.Restore.Exists)
-        {
-            var restored = await RestoreSavedAsync().ConfigureAwait(false);
-            Tell(NoticeCodes.RestoredLeftover, restored);
-            token.ThrowIfCancellationRequested();
-        }
-
         var request = run.Request;
-        var config = request.Config;
+        var config = Config;
         var adapter = deps.Adapters.GetAdapters().FirstOrDefault(a => a.Id == request.AdapterId)
-            ?? throw new Failure(ErrorCodes.AdapterNotFound, request.AdapterId);
+            ?? throw new StartFailure(ErrorCodes.AdapterNotFound, request.AdapterId);
         run.Adapter = adapter;
-        if (DhcpConfigRules.Validate(config) is { } invalid) throw new Failure(ErrorCodes.ConfigInvalid, invalid);
+        if (DhcpConfigRules.Validate(config) is { } invalid) throw new StartFailure(ErrorCodes.ConfigInvalid, invalid);
 
         var server = config.ServerAddress;
         run.UseExisting = adapter.HasAddress(server);
         var primaryStatic = adapter.Origin == AddressOrigin.Static && adapter.Address is not null;
         if (primaryStatic && (!run.UseExisting || (server.Equals(adapter.Address) && adapter.PrefixLength != config.PrefixLength)))
-            throw new Failure(ErrorCodes.StaticAddressMismatch, adapter.Address!.ToString(),
+            throw new StartFailure(ErrorCodes.StaticAddressMismatch, adapter.Address!.ToString(),
                 adapter.PrefixLength.ToString(CultureInfo.InvariantCulture));
 
         var dhcp = adapter.Origin == AddressOrigin.Dhcp;
         if ((dhcp || adapter.HasGateway) && !request.AllowConnectedNetwork)
-            throw new Failure(ErrorCodes.ConnectedNetwork, Flag(dhcp), Flag(adapter.HasGateway));
+            throw new StartFailure(ErrorCodes.ConnectedNetwork, Flag(dhcp), Flag(adapter.HasGateway));
 
         OtherServerResult found;
         try
         {
-            found = await deps.OtherServers.FindAsync(adapter, token).ConfigureAwait(false);
+            found = await deps.OtherServers.FindAsync(adapter, run.Watch!.Xid, token).ConfigureAwait(false);
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
-            found = new(OtherServerStatus.Unknown, null, Reason(e));
+            found = new(OtherServerStatus.Unknown, null, ErrorText.Reason(e));
         }
         token.ThrowIfCancellationRequested();
+        CheckSameNetwork(run);
         if (found.Status == OtherServerStatus.Found)
-            throw new Failure(ErrorCodes.OtherServer, found.Server?.ToString() ?? "");
+            throw new StartFailure(ErrorCodes.OtherServer, found.Server?.ToString() ?? "");
         if (found.Status == OtherServerStatus.Unknown)
         {
-            var reason = Ascii(found.Reason ?? "");
-            if (!request.AllowUnverified) throw new Failure(ErrorCodes.Unverified, reason);
+            var reason = ErrorText.Ascii(found.Reason ?? "");
+            if (!request.AllowUnverified) throw new StartFailure(ErrorCodes.Unverified, reason);
             Tell(NoticeCodes.Unverified, reason);
         }
     }
@@ -200,7 +199,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
-            throw new Failure(ErrorCodes.FirewallFailed, Reason(e));
+            throw new StartFailure(ErrorCodes.FirewallFailed, ErrorText.Reason(e));
         }
         token.ThrowIfCancellationRequested();
 
@@ -211,11 +210,11 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         }
         catch (SocketException e) when (e.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
         {
-            throw new Failure(ErrorCodes.PortInUse, ServerPort.ToString(CultureInfo.InvariantCulture), DescribeOwner());
+            throw new StartFailure(ErrorCodes.PortInUse, ServerPort.ToString(CultureInfo.InvariantCulture), DescribeOwner());
         }
         catch (Exception e)
         {
-            throw new Failure(ErrorCodes.TransportFailed, Reason(e));
+            throw new StartFailure(ErrorCodes.TransportFailed, ErrorText.Reason(e));
         }
 
         lock (_gate)
@@ -233,7 +232,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
-            throw new Failure(ErrorCodes.AddressFailed, Reason(e));
+            throw new StartFailure(ErrorCodes.AddressFailed, ErrorText.Reason(e));
         }
         token.ThrowIfCancellationRequested();
         saved = saved with { Addresses = [new AddedAddress(server, prefix)] };
@@ -254,12 +253,12 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         }
         catch (AddressConflictException)
         {
-            throw new Failure(ErrorCodes.AddressConflict, server.ToString());
+            throw new StartFailure(ErrorCodes.AddressConflict, server.ToString());
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
-            if (FindAdapter(run) is { IsUp: false } down) throw new Failure(ErrorCodes.NoLink, down.Name);
-            throw new Failure(ErrorCodes.AddressFailed, Reason(e));
+            if (FindAdapter(run) is { IsUp: false } down) throw new StartFailure(ErrorCodes.NoLink, down.Name);
+            throw new StartFailure(ErrorCodes.AddressFailed, ErrorText.Reason(e));
         }
     }
 
@@ -272,42 +271,10 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         catch (Exception e)
         {
             // 반쯤 남은 기록이 다음 실행에서 남의 주소를 지우지 않게 한다
-            try { deps.Restore.Delete(); }
+            try { deps.Restore.Delete(saved.AdapterId); }
             catch (Exception x) { System.Diagnostics.Trace.TraceWarning("Cannot delete the restore file: {0}", x.Message); }
-            throw new Failure(ErrorCodes.SaveFailed, Reason(e));
+            throw new StartFailure(ErrorCodes.SaveFailed, ErrorText.Reason(e));
         }
-    }
-
-    /// <summary>남은 복원 파일을 되돌리고 어댑터 이름을 돌려준다.</summary>
-    private async Task<string> RestoreSavedAsync()
-    {
-        SavedAddress? saved;
-        try
-        {
-            saved = deps.Restore.Load();
-        }
-        catch (Exception e)
-        {
-            throw new Failure(ErrorCodes.RestoreFileInvalid, Reason(e), deps.Restore.FilePath) { Faulted = true };
-        }
-        if (saved is null) return "";
-        try
-        {
-            await deps.Addresses.RestoreAsync(saved, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception e)
-        {
-            throw new Failure(ErrorCodes.RestoreFailed, Reason(e)) { Faulted = true };
-        }
-        try
-        {
-            deps.Restore.Delete();
-        }
-        catch (Exception e)
-        {
-            throw new Failure(ErrorCodes.RestoreFileDeleteFailed, Reason(e)) { Faulted = true };
-        }
-        return saved.AdapterName;
     }
 
     private AdapterInfo? FindAdapter(Run run)
@@ -337,6 +304,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
     {
         var server = run.Request.Config.ServerAddress;
         run.Transport = deps.CreateTransport(adapter, server);
+        run.Transport.RequestSeen += xid => host.Probes.Seen(xid, AdapterId, adapter.Name);
         run.Probe = deps.CreateArpProbe(adapter, server);
         run.Index = adapter.Index;
     }
@@ -369,7 +337,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
                     catch (Exception e) when (!token.IsCancellationRequested)
                     {
                         // 장비가 받지 못했으므로 부여를 알리지 않는다. 장비는 다시 요청한다
-                        Tell(NoticeCodes.SendFailed, Reason(e));
+                        Tell(NoticeCodes.SendFailed, ErrorText.Reason(e));
                         continue;
                     }
                     if (reply.Type == DhcpMessageType.Offer) Report(run, new(DhcpActivityKind.Offer, reply.ClientMac));
@@ -380,15 +348,15 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
                 if (leaseEvent.Kind == LeaseEventKind.OtherServerSeen)
                 {
                     run.Halted = true;
-                    Raise(LeaseChanged, leaseEvent);
+                    host.Raise(AdapterId, leaseEvent);
                     Fail(ErrorCodes.OtherServerSeen, leaseEvent.OtherServer?.ToString() ?? "");
                     _ = Task.Run(() => StopCoreAsync(run));
                 }
-                else Raise(LeaseChanged, leaseEvent);
+                else host.Raise(AdapterId, leaseEvent);
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
-                Tell(NoticeCodes.PacketFailed, Reason(e));
+                Tell(NoticeCodes.PacketFailed, ErrorText.Reason(e));
             }
         }
     }
@@ -403,15 +371,12 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
 
     private void Report(Run run, DhcpActivity activity)
     {
-        if (run.Throttle.Allow(activity)) Raise(Activity, activity);
+        if (run.Throttle.Allow(activity)) host.Raise(AdapterId, activity);
     }
 
     private void OnAdaptersChanged()
     {
-        Run? run;
-        lock (_gate) run = _current;
-        if (run is null) return;
-        try { run.Changed.Release(); }
+        try { _run.Changed.Release(); }
         catch (SemaphoreFullException) { /* 이미 신호가 있다 */ }
     }
 
@@ -434,7 +399,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
                 token.ThrowIfCancellationRequested();
                 if (run.Pump is { IsCompleted: true } ended)
                 {
-                    Fail(ErrorCodes.TransportFailed, ended.Exception is { } e ? Reason(e.InnerException!) : "Receive loop ended");
+                    Fail(ErrorCodes.TransportFailed, ended.Exception is { } e ? ErrorText.Reason(e.InnerException!) : "Receive loop ended");
                     _ = Task.Run(() => StopCoreAsync(run));
                     return;
                 }
@@ -447,7 +412,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         }
         catch (Exception e)
         {
-            Fail(ErrorCodes.TransportFailed, Reason(e));
+            Fail(ErrorCodes.TransportFailed, ErrorText.Reason(e));
             _ = Task.Run(() => StopCoreAsync(run));
         }
     }
@@ -490,7 +455,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
-                if (!run.AddressLost) Tell(NoticeCodes.AddressReapplyFailed, Reason(e));
+                if (!run.AddressLost) Tell(NoticeCodes.AddressReapplyFailed, ErrorText.Reason(e));
                 run.AddressLost = true;
                 return;
             }
@@ -509,7 +474,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         catch (Exception e)
         {
             await CloseTransportAsync(run).ConfigureAwait(false);
-            if (!run.TransportLost) Tell(NoticeCodes.TransportRecreateFailed, Reason(e));
+            if (!run.TransportLost) Tell(NoticeCodes.TransportRecreateFailed, ErrorText.Reason(e));
             run.TransportLost = true;
         }
     }
@@ -550,12 +515,13 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
 
         if (run.FirewallOpened) faulted |= !await CloseFirewallAsync().ConfigureAwait(false);
         if (run.Saved is { } saved) faulted |= !await UndoAsync(saved).ConfigureAwait(false);
-        run.Lock?.Dispose();
         lock (_gate)
         {
-            _current = null;
+            _ended = true;
             run.Start.Dispose();
         }
+        // 마지막 상태를 받은 쪽이 곧바로 다시 시작할 수 있게 자리를 먼저 비운다
+        host.Ending(this);
         SetState(faulted ? SessionState.Faulted : SessionState.Stopped);
         run.Ended.TrySetResult();
     }
@@ -564,12 +530,12 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
     {
         try
         {
-            await deps.Firewall.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            await deps.Firewall.CloseAsync(AdapterId, CancellationToken.None).ConfigureAwait(false);
             return true;
         }
         catch (Exception e)
         {
-            Fail(ErrorCodes.FirewallCloseFailed, Reason(e));
+            Fail(ErrorCodes.FirewallCloseFailed, ErrorText.Reason(e));
             return false;
         }
     }
@@ -582,45 +548,45 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         }
         catch (Exception e)
         {
-            Fail(ErrorCodes.RestoreFailed, Reason(e)); // 복원 파일은 남긴다
+            Fail(ErrorCodes.RestoreFailed, ErrorText.Reason(e)); // 복원 항목은 남긴다
             return false;
         }
         try
         {
-            deps.Restore.Delete();
+            deps.Restore.Delete(saved.AdapterId);
             return true;
         }
         catch (Exception e)
         {
-            Fail(ErrorCodes.RestoreFileDeleteFailed, Reason(e));
+            Fail(ErrorCodes.RestoreFileDeleteFailed, ErrorText.Reason(e));
             return false;
         }
     }
 
-    public async Task StopAsync(CancellationToken cancel = default)
+    /// <summary>시작 중이면 취소를 건다. 되돌리기는 시작 쪽이나 <see cref="StopAsync"/>가 한다.</summary>
+    public void Cancel()
     {
-        Run? run;
         lock (_gate)
-        {
-            run = _current;
             // 잠금 안에서 취소의 뒤 작업이 돌지 않게 한다
-            _ = run?.Start.CancelAsync();
-        }
-        if (run is null) return;
-        await StopCoreAsync(run).WaitAsync(cancel).ConfigureAwait(false);
+            if (!_ended) _ = _run.Start.CancelAsync();
+    }
+
+    public async Task StopAsync()
+    {
+        Cancel();
+        await StopCoreAsync(_run).ConfigureAwait(false);
         // 시작 중이었으면 그쪽이 되돌린다
-        await run.Ended.Task.WaitAsync(cancel).ConfigureAwait(false);
+        await _run.Ended.Task.ConfigureAwait(false);
     }
 
-    /// <summary>동작 중인 그 실행만 끝낸다. 그 사이에 새로 시작한 것은 건드리지 않는다.</summary>
-    private async Task StopCoreAsync(Run only)
+    private async Task StopCoreAsync(Run run)
     {
         await _operation.WaitAsync().ConfigureAwait(false);
         try
         {
-            bool current;
-            lock (_gate) current = _current == only;
-            if (current && only.Running) await EndAsync(only, faulted: false).ConfigureAwait(false);
+            bool ended;
+            lock (_gate) ended = _ended;
+            if (!ended && run.Running) await EndAsync(run, faulted: false).ConfigureAwait(false);
         }
         finally
         {
@@ -628,130 +594,66 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         }
     }
 
-    public Task<bool> SetReservationsAsync(IReadOnlyDictionary<MacAddress, IPAddress> reservations, CancellationToken cancel = default)
+    /// <summary>이 어댑터의 대역에 드는 예약만 적용한다. 쓸 수 없는 것이 있으면 오류를 내고 false.</summary>
+    public bool SetReservations(IReadOnlyDictionary<MacAddress, IPAddress> reservations)
     {
-        string? invalid = null;
+        string? invalid;
         lock (_gate)
         {
-            if (_current is { } run)
+            var copy = InSubnet(Config, reservations);
+            invalid = DhcpConfigRules.Validate(Config with { Reservations = copy });
+            if (invalid is null)
             {
-                var copy = new Dictionary<MacAddress, IPAddress>(reservations);
-                invalid = DhcpConfigRules.Validate(run.Request.Config with { Reservations = copy });
-                if (invalid is null)
-                {
-                    run.Reservations = copy;
-                    run.Engine?.SetReservations(copy);
-                }
+                _run.Reservations = copy;
+                _run.Engine?.SetReservations(copy);
             }
         }
-        if (invalid is null) return Task.FromResult(true);
+        if (invalid is null) return true;
         Fail(ErrorCodes.ConfigInvalid, invalid);
-        return Task.FromResult(false);
+        return false;
     }
 
-    public async Task<bool> RestoreAsync(CancellationToken cancel = default)
+    /// <summary>접두사나 주소가 잘못된 설정은 거르지 않고 설정 검사가 거부하게 둔다.</summary>
+    private static Dictionary<MacAddress, IPAddress> InSubnet(DhcpServerConfig config, IReadOnlyDictionary<MacAddress, IPAddress> map)
     {
-        bool busy;
-        lock (_gate)
-        {
-            if (_disposed) return false;
-            busy = _current is not null;
-        }
-        if (busy)
-        {
-            Fail(ErrorCodes.AlreadyRunning);
-            return false;
-        }
-        await _operation.WaitAsync(cancel).ConfigureAwait(false);
-        try
-        {
-            lock (_gate)
-                if (_current is not null) busy = true;
-            if (busy)
-            {
-                Fail(ErrorCodes.AlreadyRunning);
-                return false;
-            }
-            using var held = deps.Restore.TryLock();
-            if (held is null)
-            {
-                Fail(ErrorCodes.AnotherInstance);
-                return false;
-            }
-            var clean = true;
-            try
-            {
-                if (!deps.Restore.Exists) Tell(NoticeCodes.NothingToRestore);
-                else Tell(NoticeCodes.Restored, await RestoreSavedAsync().ConfigureAwait(false));
-            }
-            catch (Failure e)
-            {
-                Raise(Error, e.Error);
-                clean = false;
-            }
-            clean &= await CloseFirewallAsync().ConfigureAwait(false);
-            SetState(clean ? SessionState.Stopped : SessionState.Faulted);
-            return clean;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Fail(ErrorCodes.RestoreFailed, Reason(e));
-            return false;
-        }
-        finally
-        {
-            _operation.Release();
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        lock (_gate)
-        {
-            if (_disposed) return;
-            _disposed = true;
-        }
-        await StopAsync().ConfigureAwait(false);
-        // 복원 명령이 돌고 있으면 끝날 때까지 기다린다
-        await _operation.WaitAsync().ConfigureAwait(false);
-        _operation.Release();
-        deps.Adapters.Dispose();
+        var usable = config.PrefixLength is >= 0 and <= 32 && config.ServerAddress.AddressFamily == AddressFamily.InterNetwork;
+        return map.Where(p => !usable || p.Value.AddressFamily != AddressFamily.InterNetwork
+                || Ipv4.SameSubnet(p.Value, config.ServerAddress, config.PrefixLength))
+            .ToDictionary(p => p.Key, p => p.Value);
     }
 
     private void SetState(SessionState state)
     {
         if (_state == state) return;
         _state = state;
-        Raise(StateChanged, state);
+        host.Report(this, state);
     }
 
-    private void Tell(string code, params string[] args) => Raise(Notice, new SessionNotice(code, args));
+    private void Tell(string code, params string[] args) => host.Raise(AdapterId, new SessionNotice(code, args));
 
-    private void Fail(string code, params string[] args) => Raise(Error, new SessionError(code, args));
-
-    /// <summary>구독자의 예외가 되돌리기나 수신을 끊지 않게 한다.</summary>
-    private static void Raise<T>(Action<T>? handler, T value)
-    {
-        try
-        {
-            handler?.Invoke(value);
-        }
-        catch (Exception e)
-        {
-            System.Diagnostics.Trace.TraceError("Event handler failed: {0}", e);
-        }
-    }
+    private void Fail(string code, params string[] args) => host.Raise(AdapterId, new SessionError(code, args));
 
     private static string Flag(bool value) => value ? "true" : "false";
+}
 
+/// <summary>시작을 오류 코드와 함께 끝내는 예외.</summary>
+internal sealed class StartFailure(string code, params string[] args) : Exception(code)
+{
+    public SessionError Error { get; } = new(code, args);
+    /// <summary>PC에 설정이 남았을 수 있다.</summary>
+    public bool Faulted { get; init; }
+}
+
+internal static class ErrorText
+{
     /// <summary>OS의 오류 문구는 언어에 따라 달라 코드만 낸다.</summary>
-    private static string Reason(Exception e) => e switch
+    public static string Reason(Exception e) => e switch
     {
         SocketException s => $"socket error {s.SocketErrorCode}",
         _ => Ascii($"{e.GetType().Name}: {e.Message}"),
     };
 
-    private static string Ascii(string text)
+    public static string Ascii(string text)
     {
         var clean = new string(text.Take(300).Select(c => c is >= ' ' and <= '~' ? c : c is '\n' or '\r' ? ' ' : '?').ToArray());
         return clean.Trim();

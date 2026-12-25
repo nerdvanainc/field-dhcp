@@ -15,13 +15,14 @@ namespace SimpleDhcp.Platform;
 [JsonDerivedType(typeof(RestoreCommand), "restore")]
 // 권한 → 화면
 [JsonDerivedType(typeof(StateMessage), "state")]
+[JsonDerivedType(typeof(ReplyMessage), "reply")]
 [JsonDerivedType(typeof(LeaseMessage), "lease")]
 [JsonDerivedType(typeof(NoticeMessage), "notice")]
 [JsonDerivedType(typeof(ErrorMessage), "error")]
 [JsonDerivedType(typeof(ActivityMessage), "activity")]
 internal abstract record IpcMessage;
 
-/// <summary>Id는 처리가 끝났다는 state 메시지의 ReplyTo로 돌아온다.</summary>
+/// <summary>Id는 처리가 끝났다는 reply 메시지의 ReplyTo로 돌아온다.</summary>
 internal abstract record IpcCommand(int Id) : IpcMessage;
 
 internal sealed record ReservationDto(string Mac, string Address);
@@ -31,15 +32,18 @@ internal sealed record StartCommand(
     int Id, string AdapterId, string ServerAddress, int PrefixLength, string PoolFirst, string PoolLast, int LeaseSeconds,
     bool SendGateway, string[] Dns, ReservationDto[] Reservations, LeaseDto[] Leases,
     bool AllowUnverified, bool AllowConnectedNetwork, string? BootFile = null) : IpcCommand(Id);
-internal sealed record StopCommand(int Id) : IpcCommand(Id);
+/// <summary>AdapterId가 null이면 모든 어댑터다.</summary>
+internal sealed record StopCommand(int Id, string? AdapterId = null) : IpcCommand(Id);
 internal sealed record SetReservationsCommand(int Id, ReservationDto[] Reservations) : IpcCommand(Id);
 internal sealed record RestoreCommand(int Id) : IpcCommand(Id);
 
-internal sealed record StateMessage(string State, int? ReplyTo, bool Ok) : IpcMessage;
-internal sealed record LeaseMessage(string Kind, LeaseDto? Lease, string? OtherServer) : IpcMessage;
-internal sealed record NoticeMessage(string Code, string[] Args) : IpcMessage;
-internal sealed record ErrorMessage(string Code, string[] Args) : IpcMessage;
-internal sealed record ActivityMessage(string Kind, string Mac) : IpcMessage;
+internal sealed record StateMessage(string AdapterId, string State) : IpcMessage;
+internal sealed record ReplyMessage(int ReplyTo, bool Ok) : IpcMessage;
+internal sealed record LeaseMessage(string AdapterId, string Kind, LeaseDto? Lease, string? OtherServer) : IpcMessage;
+/// <summary>AdapterId가 null이면 어댑터와 관계없는 것이다.</summary>
+internal sealed record NoticeMessage(string Code, string[] Args, string? AdapterId = null) : IpcMessage;
+internal sealed record ErrorMessage(string Code, string[] Args, string? AdapterId = null) : IpcMessage;
+internal sealed record ActivityMessage(string AdapterId, string Kind, string Mac) : IpcMessage;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -71,7 +75,7 @@ internal static class IpcConvert
 
     public static SessionRequest ToRequest(StartCommand c)
     {
-        Require(c.AdapterId.Length is > 0 and <= MaxAdapterId, "adapterId");
+        AdapterId(c.AdapterId);
         Require(c.PrefixLength is >= 0 and <= 32, "prefixLength");
         Require(c.LeaseSeconds >= 0, "leaseSeconds");
         Require(c.Dns.Length <= MaxDns, "dns");
@@ -111,6 +115,14 @@ internal static class IpcConvert
         Require(dto!.HostName is null || (dto.HostName.Length <= MaxHostName && !dto.HostName.Any(char.IsControl)), "hostName");
         return new Lease(Mac(dto.Mac), Address(dto.Address), dto.HostName, dto.GrantedAt, dto.ExpiresAt);
     }
+
+    public static string AdapterId(string? id)
+    {
+        Require(id is { Length: > 0 and <= MaxAdapterId }, "adapterId");
+        return id!;
+    }
+
+    public static string? OptionalAdapterId(string? id) => id is null ? null : AdapterId(id);
 
     /// <summary>"10.1" 같은 줄임 표기는 받지 않는다.</summary>
     public static IPAddress Address(string? text)

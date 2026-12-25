@@ -17,9 +17,9 @@ public sealed class IpcProtocolTests
         [
             IpcConvert.ToCommand(1, Rig.Request(unverified: true)),
             new StopCommand(2), new SetReservationsCommand(3, [new("02:00:00:00:00:99", "192.168.100.50")]), new RestoreCommand(4),
-            new StateMessage("Running", 1, true), new LeaseMessage("Granted", lease, null),
+            new StateMessage("a", "Running"), new ReplyMessage(1, true), new LeaseMessage("a", "Granted", lease, null),
             new NoticeMessage("link-down", ["eth0"]), new ErrorMessage("other-server", ["192.168.100.9"]),
-            new ActivityMessage("Offer", "02:00:00:00:00:99"),
+            new ActivityMessage("a", "Offer", "02:00:00:00:00:99"), new StopCommand(5, "a"),
         ];
         var stream = new MemoryStream();
         var writer = new LineChannel(stream);
@@ -47,8 +47,10 @@ public sealed class IpcProtocolTests
     [InlineData("""{"type":"stop","id":1,"id":2}""")]
     [InlineData("""{"type":"stop","id":"1"}""")]
     [InlineData("""{"type":"notice","code":null,"args":[]}""")]
-    [InlineData("""{"type":"activity","kind":"Offer"}""")]
-    [InlineData("""{"type":"activity","kind":"Offer","mac":null}""")]
+    [InlineData("""{"type":"activity","adapterId":"a","kind":"Offer"}""")]
+    [InlineData("""{"type":"activity","adapterId":"a","kind":"Offer","mac":null}""")]
+    [InlineData("""{"type":"activity","kind":"Offer","mac":"02:00:00:00:00:99"}""")]
+    [InlineData("""{"type":"state","state":"Running"}""")]
     [InlineData("""{"type":"setReservations","id":1,"reservations":[{"mac":"02:00:00:00:00:99","address":"10.0.0.2","x":1}]}""")]
     public async Task 모르는_종류와_필드와_잘못된_형식은_거부한다(string line)
         => await Assert.ThrowsAsync<IpcProtocolException>(() => Reading(line + "\n").ReadAsync(None));

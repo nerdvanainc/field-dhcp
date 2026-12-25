@@ -47,24 +47,29 @@ internal static class DemoData
 internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<CancellationToken, Task> beforeGrant) : IServerControl
 {
     private CancellationTokenSource? _run;
+    private string _adapterId = "";
+    private SessionState _state;
 
-    public SessionState State { get; private set; }
-    public event Action<SessionState>? StateChanged;
-    public event Action<LeaseEvent>? LeaseChanged;
-    public event Action<DhcpActivity>? Activity;
-    public event Action<SessionNotice>? Notice { add { } remove { } }
-    public event Action<SessionError>? Error { add { } remove { } }
+    public IReadOnlyDictionary<string, SessionState> States
+        => _state == SessionState.Stopped ? new Dictionary<string, SessionState>() : new() { [_adapterId] = _state };
+    public SessionState GetState(string adapterId) => adapterId == _adapterId ? _state : SessionState.Stopped;
+    public event Action<string, SessionState>? StateChanged;
+    public event Action<string, LeaseEvent>? LeaseChanged;
+    public event Action<string, DhcpActivity>? Activity;
+    public event Action<string?, SessionNotice>? Notice { add { } remove { } }
+    public event Action<string?, SessionError>? Error { add { } remove { } }
 
     private void Set(SessionState state)
     {
-        State = state;
-        StateChanged?.Invoke(state);
+        _state = state;
+        StateChanged?.Invoke(_adapterId, state);
     }
 
     public async Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default)
     {
         var run = new CancellationTokenSource();
         _run = run;
+        _adapterId = request.AdapterId;
         try
         {
             Set(SessionState.Checking);
@@ -87,27 +92,28 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
         {
             await Task.Delay(step, time, cancel);
             MacAddress.TryParse(DemoData.Devices[0].Mac, out var first);
-            Activity?.Invoke(new(DhcpActivityKind.Discover, first));
-            Activity?.Invoke(new(DhcpActivityKind.Offer, first));
+            Activity?.Invoke(_adapterId, new(DhcpActivityKind.Discover, first));
+            Activity?.Invoke(_adapterId, new(DhcpActivityKind.Offer, first));
             await beforeGrant(cancel);
             foreach (var device in DemoData.Devices)
             {
                 await Task.Delay(step, time, cancel);
                 MacAddress.TryParse(device.Mac, out var mac);
-                Activity?.Invoke(new(DhcpActivityKind.Request, mac));
+                Activity?.Invoke(_adapterId, new(DhcpActivityKind.Request, mac));
                 var now = time.GetUtcNow();
                 var lease = new Lease(mac, IPAddress.Parse(device.Address), device.Host.Length > 0 ? device.Host : null,
                     now, now.AddHours(1));
-                LeaseChanged?.Invoke(new LeaseEvent(LeaseEventKind.Granted, lease, null));
+                LeaseChanged?.Invoke(_adapterId, new LeaseEvent(LeaseEventKind.Granted, lease, null));
             }
         }
         catch (OperationCanceledException) { }
     }
 
-    public Task StopAsync(CancellationToken cancel = default)
+    public Task StopAsync(string? adapterId = null, CancellationToken cancel = default)
     {
+        if (adapterId is not null && adapterId != _adapterId) return Task.CompletedTask;
         _run?.Cancel();
-        if (State != SessionState.Stopped) Set(SessionState.Stopped);
+        if (_state != SessionState.Stopped) Set(SessionState.Stopped);
         return Task.CompletedTask;
     }
 
@@ -138,9 +144,9 @@ internal sealed class DemoRestore : IRestoreStore
 {
     public string FilePath => "";
     public bool Exists => false;
-    public SavedAddress? Load() => null;
+    public IReadOnlyList<SavedAddress> Load() => [];
     public void Save(SavedAddress saved) { }
-    public void Delete() { }
+    public void Delete(string adapterId) { }
     public IDisposable? TryLock() => null;
 }
 

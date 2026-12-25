@@ -115,7 +115,7 @@ internal static class Cli
     {
         if (!options.NoElevate)
             return PlatformServices.CreateServerControl(options.Sudo ? HelperLaunchMethod.Sudo : HelperLaunchMethod.Elevate);
-        if (Environment.IsPrivilegedProcess) return PlatformServices.CreateServerSession();
+        if (Environment.IsPrivilegedProcess) return PlatformServices.CreateServerManager();
         Print("error --no-elevate requires an elevated (administrator/root) shell");
         return null;
     }
@@ -171,14 +171,15 @@ internal static class Cli
         await using (control)
         {
             Subscribe(control);
-            control.LeaseChanged += e =>
+            control.LeaseChanged += (_, e) =>
             {
                 if (e is { Kind: LeaseEventKind.Granted, Lease: { } lease }) scans.Add(ScanAsync(lease.Address, stop.Token));
             };
             var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            control.StateChanged += state =>
+            control.StateChanged += (id, state) =>
             {
-                if (state is SessionState.Stopped or SessionState.Faulted) ended.TrySetResult();
+                // 남은 복원 때문에 다른 어댑터의 상태가 올 수 있다
+                if (id == adapter.Id && state is SessionState.Stopped or SessionState.Faulted) ended.TrySetResult();
             };
 
             var request = new SessionRequest(adapter.Id, config, [], options.AllowUnverified, options.AllowConnected);
@@ -195,7 +196,7 @@ internal static class Cli
             {
             }
             await control.StopAsync();
-            if (control.State == SessionState.Faulted) result = Failed;
+            if (control.GetState(adapter.Id) == SessionState.Faulted) result = Failed;
             await stop.CancelAsync();
             await Task.WhenAll(scans);
         }
@@ -225,10 +226,10 @@ internal static class Cli
 
     private static void Subscribe(IServerControl control)
     {
-        control.StateChanged += state => Print($"state {state}");
-        control.Notice += n => Print($"notice {n.Code} {string.Join(" | ", n.Args)}".TrimEnd());
-        control.Error += e => Print($"error {e.Code} {string.Join(" | ", e.Args)}".TrimEnd());
-        control.LeaseChanged += e => Print(e.Lease is { } l
+        control.StateChanged += (_, state) => Print($"state {state}");
+        control.Notice += (_, n) => Print($"notice {n.Code} {string.Join(" | ", n.Args)}".TrimEnd());
+        control.Error += (_, e) => Print($"error {e.Code} {string.Join(" | ", e.Args)}".TrimEnd());
+        control.LeaseChanged += (_, e) => Print(e.Lease is { } l
             ? $"lease {e.Kind} ip={l.Address} mac={l.Mac} host={l.HostName ?? "-"}"
             : $"lease {e.Kind} {e.OtherServer}".TrimEnd());
     }

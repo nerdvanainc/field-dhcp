@@ -40,7 +40,7 @@ public static class HelperHost
         try
         {
             return await RunAsync(args, options ?? new HelperOptions(), Environment.GetEnvironmentVariable,
-                PlatformServices.CreateServerSession, created => session = created, shutdown.Token).ConfigureAwait(false);
+                PlatformServices.CreateServerManager, created => session = created, shutdown.Token).ConfigureAwait(false);
         }
         catch (Exception e)
         {

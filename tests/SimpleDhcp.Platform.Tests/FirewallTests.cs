@@ -15,8 +15,8 @@ public sealed class FirewallTests : IDisposable
         Assert.Null(await firewall.OpenAsync(Sample.Adapter(), Sample.Server, default));
         Assert.Equal(
             [
-                $"{Netsh} advfirewall firewall delete rule name=SimpleDhcp-DHCP-Server",
-                $"{Netsh} advfirewall firewall add rule name=SimpleDhcp-DHCP-Server dir=in action=allow protocol=UDP localport=67 "
+                $"{Netsh} advfirewall firewall delete rule name=SimpleDhcp-DHCP-Server-{Sample.WinId}",
+                $"{Netsh} advfirewall firewall add rule name=SimpleDhcp-DHCP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=67 "
                     + $"localip=192.168.100.1,255.255.255.255 program={Exe} profile=any enable=yes",
             ], _runner.Calls);
     }
@@ -33,15 +33,39 @@ public sealed class FirewallTests : IDisposable
     public async Task 닫기는_규칙이_없어도_성공한다()
     {
         _runner.Respond = (_, _) => new CommandResult(1, "", "");
-        await new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(default);
-        Assert.Contains(_runner.Calls, c => c.Contains("delete rule name=SimpleDhcp-DHCP-Probe"));
+        await new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(Sample.WinId, default);
+        Assert.Contains(_runner.Calls, c => c.Contains($"delete rule name=SimpleDhcp-DHCP-Probe-{Sample.WinId}"));
+    }
+
+    private static string[] Deleted(FakeRunner runner) => runner.Calls
+        .Where(c => c.Contains(" delete rule ")).Select(c => c[(c.IndexOf("name=", StringComparison.Ordinal) + 5)..]).ToArray();
+
+    [Fact]
+    public async Task 닫기는_자기_어댑터의_규칙만_지운다()
+    {
+        await new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(Sample.WinId, default);
+        Assert.Equal([$"SimpleDhcp-DHCP-Server-{Sample.WinId}", $"SimpleDhcp-DHCP-Probe-{Sample.WinId}"], Deleted(_runner));
+    }
+
+    [Fact]
+    public async Task 정리는_예전_이름과_어댑터별_규칙을_모두_지운다()
+    {
+        const string other = "{99999999-2222-3333-4444-555555555555}";
+        await new WindowsFirewall(_runner, Netsh, Exe).CleanAsync([Sample.WinId, other, Sample.WinId], default);
+        Assert.Equal(
+            [
+                "SimpleDhcp-DHCP-Server", "SimpleDhcp-DHCP-Probe",
+                $"SimpleDhcp-DHCP-Server-{Sample.WinId}", $"SimpleDhcp-DHCP-Probe-{Sample.WinId}",
+                $"SimpleDhcp-DHCP-Server-{other}", $"SimpleDhcp-DHCP-Probe-{other}",
+            ], Deleted(_runner));
+        Assert.DoesNotContain(_runner.Calls, c => c.Contains('*'));
     }
 
     [Fact]
     public async Task 규칙이_남았는데_지우지_못하면_알린다()
     {
         _runner.Respond = (_, args) => args[2] == "delete" ? new CommandResult(1, "", "") : new CommandResult(0, "", "");
-        await Assert.ThrowsAsync<CommandFailedException>(() => new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(default));
+        await Assert.ThrowsAsync<CommandFailedException>(() => new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(Sample.WinId, default));
     }
 
     [Theory]
@@ -57,7 +81,8 @@ public sealed class FirewallTests : IDisposable
         var notice = await firewall.OpenAsync(Sample.Adapter("eth0"), Sample.Server, default);
         if (expected is null) Assert.Null(notice);
         else Assert.StartsWith($"sudo {expected} ", notice);
-        await firewall.CloseAsync(default);
+        await firewall.CloseAsync("eth0", default);
+        await firewall.CleanAsync(["eth0"], default);
         Assert.All(_runner.Calls, c => Assert.Equal("/usr/bin/systemctl is-active --quiet firewalld", c));
     }
 }

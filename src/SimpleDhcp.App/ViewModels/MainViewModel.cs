@@ -56,7 +56,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Lock _errorGate = new();
     private List<SessionError>? _collect; // _errorGate
 
+    /// <summary>어댑터별 상태. 화면은 아직 하나로 합쳐서 보인다.</summary>
+    private readonly Dictionary<string, SessionState> _states = new();
     private SessionState _state;
+    private string? _startingId;
     private bool _starting, _stopRequested, _restoring, _restorePending, _linkDown, _disposed;
     private AdapterItem? _selected;
     private string _addressText = "", _prefixText = "24";
@@ -70,7 +73,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _deps = deps;
         _ui = ui;
         L = new UiText(Strings.ResolveLanguage(data.Settings.Language, ui));
-        _state = deps.Control.State;
+        foreach (var (id, state) in deps.Control.States) _states[id] = state;
+        _state = Combine(_states.Values);
         _advisor = new ConnectionAdvisor(deps.Time);
         InitializeDevices();
 
@@ -130,12 +134,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Raise("");
     }
 
-    private void OnStateChanged(SessionState state) => _deps.Post(() =>
+    /// <summary>동작 중인 것이 하나라도 있으면 그 상태가, 없으면 문제가 남은 상태가 앞선다.</summary>
+    private static SessionState Combine(IEnumerable<SessionState> states)
+    {
+        ReadOnlySpan<SessionState> order =
+            [SessionState.Running, SessionState.Stopping, SessionState.Starting, SessionState.Checking, SessionState.Faulted];
+        var all = states.ToHashSet();
+        foreach (var state in order)
+            if (all.Contains(state)) return state;
+        return SessionState.Stopped;
+    }
+
+    private void OnStateChanged(string adapterId, SessionState changed) => _deps.Post(() =>
     {
         if (_disposed) return;
         var wasActive = IsActive;
         var wasRunning = IsRunning;
-        _state = state;
+        _states[adapterId] = changed;
+        var state = _state = Combine(_states.Values);
         if (state != SessionState.Running)
         {
             StopScans();
@@ -288,6 +304,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Changed();
 
         _runningConfig = config;
+        _startingId = adapter.Id;
         _startedWith = Snapshot();
         var request = new SessionRequest(adapter.Id, config, KnownLeases());
         _stopRequested = false;
@@ -429,7 +446,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var detail = "";
         try
         {
-            detail = _deps.Restore.Load()?.AdapterName ?? "";
+            detail = string.Join(", ", _deps.Restore.Load().Select(s => s.AdapterName));
         }
         catch (InvalidDataException e)
         {
@@ -472,12 +489,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---- 오류와 알림 ----
 
-    private void OnError(SessionError error)
+    private void OnError(string? adapterId, SessionError error)
     {
         lock (_errorGate)
         {
             // 시작 중의 오류는 모았다가 확인 창을 띄울지 정한 뒤 보인다
-            if (_collect is not null && _deps.Control.State != SessionState.Running)
+            if (_collect is not null && _startingId is { } starting && _deps.Control.GetState(starting) != SessionState.Running)
             {
                 _collect.Add(error);
                 return;
@@ -498,7 +515,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RaiseState();
     }
 
-    private void OnNotice(SessionNotice notice) => _deps.Post(() =>
+    private void OnNotice(string? adapterId, SessionNotice notice) => _deps.Post(() =>
     {
         if (_disposed) return;
         switch (notice.Code)

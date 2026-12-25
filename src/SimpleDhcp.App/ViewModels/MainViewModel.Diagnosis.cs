@@ -75,7 +75,7 @@ public sealed partial class MainViewModel
         if (up) _ = RefreshAdaptersAsync();
     }
 
-    private void OnActivity(DhcpActivity activity) => _deps.Post(() =>
+    private void OnActivity(string adapterId, DhcpActivity activity) => _deps.Post(() =>
     {
         if (_disposed) return;
         _advisor.Observe(activity);

@@ -7,6 +7,7 @@ namespace SimpleDhcp.Platform.Tests;
 public class OtherServerTests
 {
     private static readonly IPAddress Other = IPAddress.Parse("192.0.2.1");
+    private const uint Xid = 0x11223344;
 
     private sealed class FakeSocket : IProbeSocket
     {
@@ -37,7 +38,7 @@ public class OtherServerTests
     }
 
     private static Task<OtherServerResult> Find(FakeSocket socket, AdapterInfo? adapter = null)
-        => new OtherServerDetector(_ => socket, TimeSpan.FromMilliseconds(200)).FindAsync(adapter ?? Sample.Adapter(), default);
+        => new OtherServerDetector(_ => socket, TimeSpan.FromMilliseconds(200)).FindAsync(adapter ?? Sample.Adapter(), Xid, default);
 
     [Fact]
     public async Task OFFER가_오면_server_id를_돌려준다()
@@ -73,20 +74,18 @@ public class OtherServerTests
     }
 
     [Fact]
-    public async Task 매번_xid가_다르다()
+    public async Task 받은_xid로_보내고_다시_보낼_때도_같다()
     {
-        var a = new FakeSocket { OnSend = (m, s) => Reply(s, m) };
-        var b = new FakeSocket { OnSend = (m, s) => Reply(s, m) };
-        await Find(a);
-        await Find(b);
-        Assert.NotEqual(a.Sent[0].Xid, b.Sent[0].Xid);
+        var socket = new FakeSocket();
+        await Find(socket);
+        Assert.Equal([Xid, Xid], socket.Sent.Select(m => m.Xid));
     }
 
     [Fact]
     public async Task 열지_못하면_확인하지_못함이다()
     {
         var detector = new OtherServerDetector(_ => throw new SocketException((int)SocketError.AccessDenied), TimeSpan.FromMilliseconds(100));
-        var result = await detector.FindAsync(Sample.Adapter(), default);
+        var result = await detector.FindAsync(Sample.Adapter(), Xid, default);
         Assert.Equal(OtherServerStatus.Unknown, result.Status);
         Assert.NotNull(result.Reason);
     }
@@ -111,7 +110,7 @@ public class OtherServerTests
     {
         using var cancel = new CancellationTokenSource(50);
         var detector = new OtherServerDetector(_ => new FakeSocket(), TimeSpan.FromSeconds(10));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => detector.FindAsync(Sample.Adapter(), cancel.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => detector.FindAsync(Sample.Adapter(), Xid, cancel.Token));
     }
 
     [Fact]
@@ -120,9 +119,10 @@ public class OtherServerTests
         var runner = new FakeRunner();
         var inner = new OtherServerDetector(_ => new FakeSocket(), TimeSpan.FromMilliseconds(50));
         var detector = new WindowsOtherServerDetector(inner, runner, @"C:\Windows\System32\netsh.exe", @"C:\app.exe");
-        await detector.FindAsync(Sample.Adapter(), default);
+        await detector.FindAsync(Sample.Adapter(), Xid, default);
         Assert.Equal(["delete", "add", "delete"], runner.Calls.Select(c => c.Split(' ')[3]));
         Assert.Contains("localport=68", runner.Calls[1]);
+        Assert.All(runner.Calls, c => Assert.Contains($"name=SimpleDhcp-DHCP-Probe-{Sample.WinId}", c));
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public class OtherServerTests
         var runner = new FakeRunner { Respond = (_, args) => args[2] == "add" ? new CommandResult(1, "", "") : null };
         var inner = new OtherServerDetector(_ => new FakeSocket(), TimeSpan.FromMilliseconds(50));
         var detector = new WindowsOtherServerDetector(inner, runner, @"C:\Windows\System32\netsh.exe", @"C:\app.exe");
-        Assert.Equal(OtherServerStatus.Unknown, (await detector.FindAsync(Sample.Adapter(), default)).Status);
+        Assert.Equal(OtherServerStatus.Unknown, (await detector.FindAsync(Sample.Adapter(), Xid, default)).Status);
     }
 
     [Theory]
@@ -142,6 +142,6 @@ public class OtherServerTests
         var runner = new FakeRunner { Respond = (_, _) => new CommandResult(exit, "", "") };
         var inner = new OtherServerDetector(_ => new FakeSocket(), TimeSpan.FromMilliseconds(50));
         var detector = new LinuxOtherServerDetector(inner, runner, "/usr/bin/systemctl");
-        Assert.Equal(expected, (await detector.FindAsync(Sample.Adapter("eth0"), default)).Status);
+        Assert.Equal(expected, (await detector.FindAsync(Sample.Adapter("eth0"), Xid, default)).Status);
     }
 }

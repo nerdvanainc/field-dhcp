@@ -43,7 +43,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
             // 권한 프로세스마다 새 세션이다
             () =>
             {
-                var session = new ServerSession(_rig.Dependencies());
+                var session = new ServerManager(_rig.Dependencies());
                 return session;
             }, null, _helperShutdown.Token));
         _helpers.Add(helper);
@@ -68,7 +68,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
     public async Task 시작_임대_중지_재시작이_권한_프로세스_하나로_된다()
     {
         Assert.True(await Control.StartAsync(Rig.Request()));
-        Assert.Equal(SessionState.Running, Control.State);
+        Assert.Equal(SessionState.Running, Control.GetState(Sample.WinId));
         _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Request, Sample.Server, Offered));
         await _rig.Until(() => _rig.Leases.Count == 1);
         Assert.Equal((LeaseEventKind.Granted, Offered, Rig.Device),
@@ -79,7 +79,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         Assert.Equal(ErrorCodes.ConfigInvalid, Assert.Single(_rig.Errors));
 
         await Control.StopAsync();
-        Assert.Equal(SessionState.Stopped, Control.State);
+        Assert.Equal(SessionState.Stopped, Control.GetState(Sample.WinId));
         Assert.Null(_rig.Store.Saved);
         Assert.True(await Control.StartAsync(Rig.Request()));
         Assert.True(await Control.RestoreAsync() is false);
@@ -121,7 +121,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         Assert.False(await Control.StartAsync(Rig.Request()));
         var error = Assert.Single(_rig.ErrorList);
         Assert.Equal((ErrorCodes.OtherServer, "192.168.100.9"), (error.Code, error.Args[0]));
-        Assert.Equal(SessionState.Stopped, Control.State);
+        Assert.Equal(SessionState.Stopped, Control.GetState(Sample.WinId));
     }
 
     [Theory]
@@ -136,7 +136,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         if (byToken) cancel.Cancel();
         else await Control.StopAsync();
         Assert.False(await start.WaitAsync(TimeSpan.FromSeconds(10)));
-        await _rig.Until(() => Control.State == SessionState.Stopped);
+        await _rig.Until(() => Control.GetState(Sample.WinId) == SessionState.Stopped);
         Assert.Equal(1, _rig.Steps.Count("restore"));
         Assert.Empty(_rig.Errors);
     }
@@ -148,7 +148,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         _helperShutdown.Cancel();
         Assert.Equal(0, await _helpers[0].WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Null(_rig.Store.Saved);
-        await _rig.Until(() => Control.State == SessionState.Stopped);
+        await _rig.Until(() => Control.GetState(Sample.WinId) == SessionState.Stopped);
         Assert.DoesNotContain(NoticeCodes.RestorePending, _rig.Notices);
     }
 
@@ -176,21 +176,23 @@ public sealed class RemoteControlTests : IAsyncLifetime
         Script(async (_, channel) =>
         {
             var start = (StartCommand)(await channel.ReadAsync(None))!;
-            await channel.WriteAsync(new StateMessage("Running", start.Id, true), None);
+            await channel.WriteAsync(new StateMessage(Sample.WinId, "Running"), None);
+            await channel.WriteAsync(new ReplyMessage(start.Id, true), None);
             await Task.Delay(100);
         });
         _restorePending = true;
         Assert.True(await Control.StartAsync(Rig.Request()));
         await _rig.Until(() => _rig.Notices.Contains(NoticeCodes.RestorePending));
-        Assert.Equal(SessionState.Faulted, Control.State);
+        Assert.Equal(SessionState.Faulted, Control.GetState(Sample.WinId));
         Assert.Equal(ErrorCodes.HelperExited, Assert.Single(_rig.Errors));
         await Control.StopAsync();
     }
 
     [Theory]
     [InlineData("""{"type":"stop","id":1}""")]
-    [InlineData("""{"type":"state","state":"2","replyTo":null,"ok":true}""")]
-    [InlineData("""{"type":"lease","kind":"Granted","lease":{"mac":"x","address":"y","hostName":null,"grantedAt":"2026-01-01T00:00:00Z","expiresAt":"2026-01-01T00:00:00Z"},"otherServer":null}""")]
+    [InlineData("""{"type":"state","adapterId":"a","state":"2"}""")]
+    [InlineData("""{"type":"state","adapterId":"","state":"Running"}""")]
+    [InlineData("""{"type":"lease","adapterId":"a","kind":"Granted","lease":{"mac":"x","address":"y","hostName":null,"grantedAt":"2026-01-01T00:00:00Z","expiresAt":"2026-01-01T00:00:00Z"},"otherServer":null}""")]
     [InlineData("garbage")]
     public async Task 권한_쪽의_잘못된_메시지는_연결을_끊는다(string line)
     {
@@ -203,7 +205,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         }, closed);
         Assert.False(await Control.StartAsync(Rig.Request()).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(ErrorCodes.ProtocolError, Assert.Single(_rig.Errors));
-        Assert.Equal(SessionState.Stopped, Control.State);
+        Assert.Equal(SessionState.Stopped, Control.GetState(Sample.WinId));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
@@ -213,7 +215,8 @@ public sealed class RemoteControlTests : IAsyncLifetime
         Script(async (_, channel) =>
         {
             var start = (StartCommand)(await channel.ReadAsync(None))!;
-            await channel.WriteAsync(new StateMessage("Running", start.Id, true), None);
+            await channel.WriteAsync(new StateMessage(Sample.WinId, "Running"), None);
+            await channel.WriteAsync(new ReplyMessage(start.Id, true), None);
             while (await channel.ReadAsync(None) is not null) { }
         });
         _stopTimeout = TimeSpan.FromMilliseconds(200);
@@ -259,7 +262,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         }
 
         Assert.False(await Control.StartAsync(Rig.Request()).WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal(SessionState.Stopped, Control.State);
+        Assert.Equal(SessionState.Stopped, Control.GetState(Sample.WinId));
         if (how is "uac-cancel" or "pkexec-126" or "pkexec-127")
         {
             Assert.Empty(_rig.Errors);
@@ -298,12 +301,12 @@ public sealed class RemoteControlTests : IAsyncLifetime
         await launched.Task;
         await Control.StopAsync();
         Assert.False(await start.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Equal(SessionState.Stopped, Control.State);
+        Assert.Equal(SessionState.Stopped, Control.GetState(Sample.WinId));
         Assert.Empty(_rig.Errors);
     }
 
     [Theory]
-    [InlineData("""{"type":"state","state":"Running","replyTo":1,"ok":true}""")]
+    [InlineData("""{"type":"reply","replyTo":1,"ok":true}""")]
     [InlineData("""{"type":"run","id":1,"command":"x"}""")]
     public async Task 화면이_잘못_보내면_권한_쪽은_복원하고_끝난다(string line)
     {
@@ -312,7 +315,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         await using var stream = await listener.AcceptAsync(Environment.ProcessId, None);
         var channel = new LineChannel(stream!);
         await channel.WriteAsync(IpcConvert.ToCommand(1, Rig.Request()), None);
-        while (await channel.ReadAsync(None) is not StateMessage { ReplyTo: 1 }) { }
+        while (await channel.ReadAsync(None) is not ReplyMessage { ReplyTo: 1 }) { }
         await stream!.WriteAsync(System.Text.Encoding.UTF8.GetBytes(line + "\n"));
         Assert.Equal(0, await helper.WaitForExitAsync(None).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(1, _rig.Steps.Count("restore"));
@@ -327,7 +330,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         var stream = await listener.AcceptAsync(Environment.ProcessId, None);
         var channel = new LineChannel(stream!);
         await channel.WriteAsync(IpcConvert.ToCommand(1, Rig.Request()), None);
-        while (await channel.ReadAsync(None) is not StateMessage { ReplyTo: 1 }) { }
+        while (await channel.ReadAsync(None) is not ReplyMessage { ReplyTo: 1 }) { }
         await stream!.DisposeAsync();
         Assert.Equal(0, await helper.WaitForExitAsync(None).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(1, _rig.Steps.Count("restore"));
@@ -342,7 +345,7 @@ public sealed class RemoteControlTests : IAsyncLifetime
         var code = await HelperHost.RunAsync(
             ["--helper", "--pipe", listener.Address, "--parent", (Environment.ProcessId + 1).ToString()], new HelperOptions(),
             _ => (IpcEndpointTests.CurrentUid + 1).ToString(),
-            () => { created = true; return new ServerSession(_rig.Dependencies()); }, null, None);
+            () => { created = true; return new ServerManager(_rig.Dependencies()); }, null, None);
         Assert.Equal(3, code);
         Assert.False(created);
     }

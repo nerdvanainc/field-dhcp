@@ -15,7 +15,7 @@ public sealed class RestoreStoreTests : IDisposable
     {
         var store = new RestoreStore(_dir.File(Path.Combine("sub", "restore.json")));
         Assert.False(store.Exists);
-        Assert.Null(store.Load());
+        Assert.Empty(store.Load());
         foreach (var saved in new[]
         {
             Sample.Saved(AddressMethod.WindowsTemporary, Sample.WinId, null, "192.168.100.1", "192.168.0.250"),
@@ -24,15 +24,85 @@ public sealed class RestoreStoreTests : IDisposable
         })
         {
             store.Save(saved);
-            var loaded = store.Load()!;
+            var loaded = store.Load()[^1];
             Assert.Equal((saved.AdapterId, saved.AdapterName, saved.Method, saved.PreviousConnection),
                 (loaded.AdapterId, loaded.AdapterName, loaded.Method, loaded.PreviousConnection));
             Assert.Equal(saved.Addresses, loaded.Addresses);
         }
         Assert.Single(Directory.GetFiles(_dir.File("sub")));
-        store.Delete();
-        store.Delete();
+        foreach (var entry in store.Load())
+        {
+            store.Delete(entry.AdapterId);
+            store.Delete(entry.AdapterId);
+        }
         Assert.False(store.Exists);
+        Assert.Empty(Directory.GetFiles(_dir.File("sub")));
+    }
+
+    [Fact]
+    public void 항목을_더하고_지울_때마다_나머지는_남는다()
+    {
+        var store = new RestoreStore(FilePath);
+        store.Save(Sample.Saved(AddressMethod.IpCommand, "eth0", null, "192.168.100.1"));
+        store.Save(Sample.Saved(AddressMethod.IpCommand, "eth1", null, "192.168.101.1"));
+        // 같은 어댑터는 바꿔 넣는다
+        store.Save(Sample.Saved(AddressMethod.IpCommand, "eth0"));
+        Assert.Equal(["eth0", "eth1"], store.Load().Select(e => e.AdapterId));
+        Assert.Empty(store.Load()[0].Addresses);
+        Assert.Contains("\"version\": 2", File.ReadAllText(FilePath));
+
+        store.Delete("none");
+        store.Delete("eth0");
+        Assert.Equal("eth1", Assert.Single(new RestoreStore(FilePath).Load()).AdapterId);
+        store.Delete("eth1");
+        Assert.False(File.Exists(FilePath));
+    }
+
+    [Fact]
+    public void 버전_1_파일을_읽고_다음에_쓸_때_버전_2가_된다()
+    {
+        File.WriteAllText(FilePath, Json(id: "eth0", method: "IpCommand"));
+        var store = new RestoreStore(FilePath);
+        Assert.Equal("eth0", Assert.Single(store.Load()).AdapterId);
+        store.Save(Sample.Saved(AddressMethod.IpCommand, "eth1"));
+        Assert.Equal(["eth0", "eth1"], store.Load().Select(e => e.AdapterId));
+    }
+
+    [Fact]
+    public void 읽지_못하는_파일은_덮어쓰거나_지우지_않는다()
+    {
+        File.WriteAllText(FilePath, "{}");
+        var store = new RestoreStore(FilePath);
+        Assert.Throws<InvalidDataException>(() => store.Save(Sample.Saved(AddressMethod.IpCommand, "eth1")));
+        Assert.Throws<InvalidDataException>(() => store.Delete("eth1"));
+        Assert.Equal("{}", File.ReadAllText(FilePath));
+    }
+
+    private static SavedAddress Largest(int i) => new(
+        $"{{{i:x8}-2222-3333-4444-555555555555}}", new string('가', 256), AddressMethod.WindowsTemporary,
+        Enumerable.Range(1, 16).Select(n => new AddedAddress(IPAddress.Parse($"192.168.{100 + n}.{100 + n}"), 24)).ToArray(), null);
+
+    [Fact]
+    public void 가장_긴_항목을_상한까지_담아도_크기_상한_안이다()
+    {
+        var store = new RestoreStore(FilePath);
+        for (var i = 0; i < RestoreStore.MaxEntries; i++) store.Save(Largest(i));
+        Assert.Equal(RestoreStore.MaxEntries, store.Load().Count);
+        Assert.InRange(new FileInfo(FilePath).Length, 1, RestoreStore.MaxBytes);
+        Assert.Throws<InvalidDataException>(() => store.Save(Largest(RestoreStore.MaxEntries)));
+        Assert.Equal(RestoreStore.MaxEntries, store.Load().Count);
+    }
+
+    private static string Entry(string id = "eth0", string name = "n")
+        => $$"""{"adapterId":"{{id}}","adapterName":"{{name}}","method":"IpCommand","addresses":[],"previousConnection":null}""";
+
+    private static string V2(params string[] entries) => $$"""{"version":2,"entries":[{{string.Join(",", entries)}}]}""";
+
+    [Fact]
+    public void 버전_2_기본_문서는_정상이다()
+    {
+        File.WriteAllText(FilePath, V2(Entry(), Entry("eth1")));
+        Assert.Equal(2, new RestoreStore(FilePath).Load().Count);
     }
 
     private static string Json(string id = Sample.WinId, string method = "WindowsTemporary", string name = "Ethernet",
@@ -50,6 +120,17 @@ public sealed class RestoreStoreTests : IDisposable
     {
         "", "null", "[]", "{", "{}",
         Json(version: 2),
+        Json(version: 3),
+        Json(extra: ",\"entries\":[]"),
+        V2(),
+        V2("null"),
+        V2(Entry(), Entry()),
+        V2(Entry("eth0", "a"), Entry("a b")),
+        V2(Entry()).Replace("\"version\":2", "\"version\":1"),
+        V2(Entry()).Replace("\"version\":2", "\"version\":2,\"adapterId\":\"eth0\""),
+        V2(Entry()).Replace("\"version\":2", "\"version\":2,\"version\":2"),
+        V2(Enumerable.Range(0, 33).Select(i => Entry($"eth{i}")).ToArray()),
+        """{"version":2,"entries":null}""",
         Json(method: "Netsh"),
         Json(method: "7"),
         Json(id: "eth0"),
@@ -70,7 +151,7 @@ public sealed class RestoreStoreTests : IDisposable
         Json(addresses: "[" + string.Join(",", Enumerable.Range(1, 40).Select(i => $$"""{"address":"10.0.0.{{i}}","prefix":24}""")) + "]"),
         Json(previous: $"\"{Sample.Uuid}\""),
         Json(id: "eth0", method: "NetworkManager", previous: "\"--help\""),
-        Json() + new string(' ', 70_000),
+        Json() + new string(' ', 200_000),
     };
 
     [Theory]

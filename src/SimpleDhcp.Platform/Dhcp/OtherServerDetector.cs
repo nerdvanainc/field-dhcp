@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using SimpleDhcp.Core;
 using SimpleDhcp.Core.Dhcp;
 
@@ -14,12 +13,12 @@ internal interface IProbeSocket : IDisposable
     Task<ProbeDatagram> ReceiveAsync(CancellationToken cancel);
 }
 
-/// <summary>선택한 어댑터로 DISCOVER를 보내고 같은 xid의 OFFER를 기다린다.</summary>
+/// <summary>선택한 어댑터로 DISCOVER를 보내고 같은 xid의 OFFER를 기다린다. xid는 같은 망 검사에도 쓰여 부른 쪽이 정한다.</summary>
 internal sealed class OtherServerDetector(Func<AdapterInfo, IProbeSocket> open, TimeSpan wait) : IOtherServerDetector
 {
     private const byte OptServerId = 54, OptParameterList = 55;
 
-    public async Task<OtherServerResult> FindAsync(AdapterInfo a, CancellationToken c)
+    public async Task<OtherServerResult> FindAsync(AdapterInfo a, uint xid, CancellationToken c)
     {
         c.ThrowIfCancellationRequested();
         if (!a.IsUp) return Unknown("No link on the adapter");
@@ -27,7 +26,7 @@ internal sealed class OtherServerDetector(Func<AdapterInfo, IProbeSocket> open, 
         var discover = new DhcpMessage
         {
             Op = 1,
-            Xid = BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)),
+            Xid = xid,
             Flags = 0x8000, // 아직 주소가 없으므로 브로드캐스트로 답해 달라고 한다
             ClientMac = a.Mac,
             Type = DhcpMessageType.Discover,
@@ -142,9 +141,9 @@ internal sealed class UdpProbeSocket : IProbeSocket
 internal sealed class WindowsOtherServerDetector(IOtherServerDetector inner, ICommandRunner runner, string netsh, string program)
     : IOtherServerDetector
 {
-    public async Task<OtherServerResult> FindAsync(AdapterInfo a, CancellationToken c)
+    public async Task<OtherServerResult> FindAsync(AdapterInfo a, uint xid, CancellationToken c)
     {
-        var rule = new WindowsFirewallRule(runner, netsh, WindowsFirewall.ProbeRule);
+        var rule = new WindowsFirewallRule(runner, netsh, WindowsFirewall.RuleName(WindowsFirewall.ProbeRule, a.Id));
         var opened = true;
         try
         {
@@ -157,7 +156,7 @@ internal sealed class WindowsOtherServerDetector(IOtherServerDetector inner, ICo
                 System.Diagnostics.Trace.TraceWarning("Cannot open the probe firewall rule: {0}", e.Message);
                 opened = false;
             }
-            var result = await inner.FindAsync(a, c).ConfigureAwait(false);
+            var result = await inner.FindAsync(a, xid, c).ConfigureAwait(false);
             // 응답이 막혔을 수 있으면 "없음"이라고 하지 않는다
             return !opened && result.Status == OtherServerStatus.NotFound
                 ? OtherServerDetector.Unknown("Firewall rule could not be added") : result;
@@ -170,7 +169,7 @@ internal sealed class WindowsOtherServerDetector(IOtherServerDetector inner, ICo
             }
             catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
             {
-                // IFirewall.CloseAsync와 다음 검사에서 다시 지운다
+                // IFirewall.CloseAsync와 다음 검사에서 다시 지운다. 강제 종료분은 다음 실행의 정리가 지운다
                 System.Diagnostics.Trace.TraceWarning("Cannot remove the probe firewall rule: {0}", e.Message);
             }
         }
@@ -181,9 +180,9 @@ internal sealed class WindowsOtherServerDetector(IOtherServerDetector inner, ICo
 internal sealed class LinuxOtherServerDetector(IOtherServerDetector inner, ICommandRunner runner, string? systemctl)
     : IOtherServerDetector
 {
-    public async Task<OtherServerResult> FindAsync(AdapterInfo a, CancellationToken c)
+    public async Task<OtherServerResult> FindAsync(AdapterInfo a, uint xid, CancellationToken c)
     {
-        var result = await inner.FindAsync(a, c).ConfigureAwait(false);
+        var result = await inner.FindAsync(a, xid, c).ConfigureAwait(false);
         if (result.Status != OtherServerStatus.NotFound) return result;
         return await LinuxFirewall.IsFirewalldActiveAsync(runner, systemctl, c).ConfigureAwait(false)
             ? OtherServerDetector.Unknown("firewalld is active and may block replies") : result;

@@ -8,21 +8,34 @@ using SimpleDhcp.Core.Storage;
 namespace SimpleDhcp.Platform;
 
 internal sealed record RestoreAddressDto(string? Address, int Prefix);
+internal sealed record RestoreEntryDto(
+    string? AdapterId, string? AdapterName, string? Method, List<RestoreAddressDto?>? Addresses, string? PreviousConnection);
+/// <summary>버전 2는 Entries, 버전 1은 항목 하나의 값이 바로 들어 있다. 둘을 섞은 것은 거부한다.</summary>
 internal sealed record RestoreDto(
-    int Version, string? AdapterId, string? AdapterName, string? Method,
-    List<RestoreAddressDto?>? Addresses, string? PreviousConnection);
+    int Version, List<RestoreEntryDto?>? Entries = null, string? AdapterId = null, string? AdapterName = null,
+    string? Method = null, List<RestoreAddressDto?>? Addresses = null, string? PreviousConnection = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true,
-    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(RestoreDto))]
 internal sealed partial class RestoreContext : JsonSerializerContext;
 
 /// <summary>
-/// 복원 파일. 관리자/root 프로세스가 읽으므로 내용을 믿지 않고 모든 값을 검증한다.
+/// 복원 파일. 어댑터별 항목의 목록이며, 바꿀 때마다 전체를 원자적으로 다시 쓴다.
+/// 관리자/root 프로세스가 읽으므로 내용을 믿지 않고 모든 값을 검증한다.
 /// </summary>
 public sealed partial class RestoreStore : IRestoreStore
 {
-    private const int MaxBytes = 16 * 1024, MaxAddresses = 16, MaxName = 256, Version = 1;
+    /// <summary>
+    /// 동시에 켜는 16개에, 되돌리지 못해 남은 항목의 여유를 더했다.
+    /// 가장 긴 항목(이름 256자가 \uXXXX로 늘고 주소 16개)은 약 3.2KB라 32개가 MaxBytes 안에 든다.
+    /// </summary>
+    internal const int MaxEntries = 32, MaxBytes = 128 * 1024;
+    private const int MaxAddresses = 16, MaxName = 256, Version = 2;
+
+    // 여러 어댑터의 읽고 고쳐 쓰기가 섞이지 않게 한다
+    private readonly Lock _file = new();
 
     private readonly string _path;
     private readonly bool _protectDirectory;
@@ -58,8 +71,45 @@ public sealed partial class RestoreStore : IRestoreStore
     /// <summary>링크나 읽을 수 없는 것이 그 자리에 있어도 true다.</summary>
     public bool Exists => File.Exists(_path) || new FileInfo(_path).LinkTarget is not null;
 
-    /// <summary>파일이 없으면 null. 내용이 잘못되었으면 InvalidDataException.</summary>
-    public SavedAddress? Load()
+    /// <summary>파일이 없으면 비어 있다. 내용이 잘못되었으면 InvalidDataException.</summary>
+    public IReadOnlyList<SavedAddress> Load()
+    {
+        lock (_file) return Read();
+    }
+
+    public void Save(SavedAddress saved)
+    {
+        lock (_file)
+        {
+            var entries = Read().ToList();
+            var at = entries.FindIndex(e => Same(e.AdapterId, saved.AdapterId));
+            if (at < 0) entries.Add(saved);
+            else entries[at] = saved;
+            Write(entries);
+        }
+    }
+
+    public void Delete(string adapterId)
+    {
+        lock (_file)
+        {
+            var entries = Read().ToList();
+            if (entries.RemoveAll(e => Same(e.AdapterId, adapterId)) == 0) return;
+            if (entries.Count > 0)
+            {
+                Write(entries);
+                return;
+            }
+            File.Delete(_path);
+            if (OperatingSystem.IsLinux()) UnixFile.SyncDirectory(Path.GetDirectoryName(_path)!);
+        }
+    }
+
+    // Windows의 어댑터 ID(GUID)는 대소문자를 가리지 않는다. Linux의 장치 이름은 가린다
+    private static bool Same(string a, string b)
+        => string.Equals(a, b, a.StartsWith('{') ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private IReadOnlyList<SavedAddress> Read()
     {
         byte[] bytes;
         try
@@ -72,7 +122,7 @@ public sealed partial class RestoreStore : IRestoreStore
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return null;
+            return [];
         }
 
         try
@@ -88,11 +138,12 @@ public sealed partial class RestoreStore : IRestoreStore
         }
     }
 
-    public void Save(SavedAddress saved)
+    private void Write(IReadOnlyList<SavedAddress> entries)
     {
-        var dto = new RestoreDto(Version, saved.AdapterId, saved.AdapterName, saved.Method.ToString(),
+        var dto = new RestoreDto(Version, entries.Select(saved => (RestoreEntryDto?)new RestoreEntryDto(
+            saved.AdapterId, saved.AdapterName, saved.Method.ToString(),
             saved.Addresses.Select(a => (RestoreAddressDto?)new RestoreAddressDto(a.Address.ToString(), a.PrefixLength)).ToList(),
-            saved.PreviousConnection);
+            saved.PreviousConnection)).ToList());
         Validate(dto); // 읽지 못할 것은 쓰지 않는다
         var bytes = JsonSerializer.SerializeToUtf8Bytes(dto, RestoreContext.Default.RestoreDto);
         if (bytes.Length > MaxBytes) throw new InvalidDataException("Restore data is too large");
@@ -118,13 +169,6 @@ public sealed partial class RestoreStore : IRestoreStore
         {
             File.Delete(temp);
         }
-    }
-
-    public void Delete()
-    {
-        if (!Exists) return;
-        File.Delete(_path);
-        if (OperatingSystem.IsLinux()) UnixFile.SyncDirectory(Path.GetDirectoryName(_path)!);
     }
 
     private void PrepareDirectory(string directory)
@@ -153,11 +197,30 @@ public sealed partial class RestoreStore : IRestoreStore
         return new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
     }
 
-    private static SavedAddress Validate(RestoreDto? dto)
-    {
-        static InvalidDataException Bad(string field) => new($"Invalid restore file: {field}");
+    private static InvalidDataException Bad(string field) => new($"Invalid restore file: {field}");
 
-        if (dto is null || dto.Version != Version) throw Bad("version");
+    private static List<SavedAddress> Validate(RestoreDto? dto)
+    {
+        if (dto is null) throw Bad("version");
+        var flat = dto.AdapterId is not null || dto.AdapterName is not null || dto.Method is not null
+            || dto.Addresses is not null || dto.PreviousConnection is not null;
+        if (dto.Version == 1 && dto.Entries is null)
+            return [ValidateEntry(new(dto.AdapterId, dto.AdapterName, dto.Method, dto.Addresses, dto.PreviousConnection))];
+        if (dto.Version != Version || flat) throw Bad("version");
+        // 빈 목록은 쓰지 않는다. 마지막 항목을 지우면 파일을 지운다
+        if (dto.Entries is not { Count: > 0 and <= MaxEntries } list) throw Bad("entries");
+        var entries = new List<SavedAddress>();
+        foreach (var item in list)
+        {
+            var entry = ValidateEntry(item ?? throw Bad("entries"));
+            if (entries.Any(e => Same(e.AdapterId, entry.AdapterId))) throw Bad("adapterId");
+            entries.Add(entry);
+        }
+        return entries;
+    }
+
+    private static SavedAddress ValidateEntry(RestoreEntryDto dto)
+    {
         // 숫자 문자열("7")은 받지 않는다
         if (!Enum.GetNames<AddressMethod>().Contains(dto.Method)) throw Bad("method");
         var method = Enum.Parse<AddressMethod>(dto.Method!);

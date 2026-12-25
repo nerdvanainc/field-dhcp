@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -15,72 +16,57 @@ internal sealed record DhcpTransportOptions(
     IReadOnlySet<MacAddress> OwnMacs, bool Pin = true);
 
 /// <summary>
-/// 수신 소켓(0.0.0.0:67)은 브로드캐스트를 받고, 송신 소켓(서버 주소:67)은 출발지를 고정한다.
-/// 서버 주소로 오는 유니캐스트(갱신)는 송신 소켓에 도착하므로 둘 다 읽는다.
+/// 어댑터 하나의 송수신. 브로드캐스트는 나누어 쓰는 수신 소켓(<see cref="DhcpListeners"/>)에서 받고,
+/// 송신 소켓(서버 주소:67)은 출발지를 고정한다. 서버 주소로 오는 유니캐스트(갱신)는 송신 소켓에 도착할 수도
+/// 있으므로 둘 다 읽는다. 어느 쪽이든 선택한 어댑터로 들어온 것만 받는다.
 /// </summary>
 internal sealed class DhcpTransport : IDhcpTransport
 {
-    private const int Listen = 0, Send = 1, BufferSize = 4096, ErrorsBeforeReopen = 3;
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(200), AddressWait = TimeSpan.FromSeconds(1);
+    private const int Listen = 0, Send = 1;
 
     private readonly DhcpTransportOptions _options;
-    private readonly Socket?[] _sockets = new Socket?[2];
+    private readonly DhcpListeners.Subscription _listen;
+    private Socket? _send;
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _closed = new();
     private readonly DuplicateFilter _duplicates = new(TimeProvider.System);
     private readonly Channel<byte[]> _queue =
         Channel.CreateBounded<byte[]>(new BoundedChannelOptions(64) { FullMode = BoundedChannelFullMode.DropOldest });
-    private Task[]? _readers;
+    private Task? _reader;
 
-    public int LocalPort { get; private set; }
+    public int LocalPort { get; }
+    public event Action<uint>? RequestSeen;
 
     /// <summary>포트를 다른 프로그램이 쓰고 있으면 SocketException.</summary>
-    public DhcpTransport(DhcpTransportOptions options)
+    /// <param name="listeners">같은 프로세스의 다른 어댑터와 나누어 쓰는 수신 소켓. null이면 혼자 쓴다.</param>
+    public DhcpTransport(DhcpTransportOptions options, DhcpListeners? listeners = null)
     {
         _options = options;
-        LocalPort = options.ListenPort;
+        _listen = (listeners ?? new DhcpListeners()).Subscribe(options.ListenAddress, options.ListenPort, options.DeviceName,
+            options.InterfaceIndex, data => Accept(Listen, data));
+        LocalPort = _listen.Port;
         try
         {
-            if (LocalPort != 0) CheckFree();
-            _sockets[Listen] = Open(Listen);
-            LocalPort = ((IPEndPoint)_sockets[Listen]!.LocalEndPoint!).Port;
-            try
-            {
-                _sockets[Send] = Open(Send);
-            }
-            catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressNotAvailable)
-            {
-                // 링크가 없으면 추가한 주소가 아직 Tentative다. 쓸 수 있게 되면 읽기나 보내기가 연다
-            }
+            _send = Open();
+        }
+        catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressNotAvailable)
+        {
+            // 링크가 없으면 추가한 주소가 아직 Tentative다. 쓸 수 있게 되면 읽기나 보내기가 연다
         }
         catch
         {
-            foreach (var s in _sockets) s?.Dispose();
+            _ = _listen.DisposeAsync();
             _closed.Dispose();
             throw;
         }
     }
 
-    // 아래에서 주소 공유를 켜므로, 다른 DHCP 서버가 있는지는 공유 없이 열어 보아 확인한다
-    private void CheckFree()
+    private Socket Open()
     {
-        using var probe = UdpSockets.Create(_options.DeviceName);
-        if (OperatingSystem.IsWindows()) probe.ExclusiveAddressUse = true;
-        probe.Bind(new IPEndPoint(_options.ListenAddress, LocalPort));
-    }
-
-    private Socket Open(int kind)
-    {
-        var socket = UdpSockets.Create(_options.DeviceName);
+        var socket = DhcpSockets.Open(_options.ServerAddress, LocalPort, _options.DeviceName);
         try
         {
-            var address = kind == Listen ? _options.ListenAddress : _options.ServerAddress;
-            // 루프백 시험처럼 두 주소가 같으면 공유가 필요하고, 운영에서도 와일드카드와 겹치므로 필요하다
-            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.PacketInformation, true);
-            socket.EnableBroadcast = true;
-            socket.Bind(new IPEndPoint(address, LocalPort));
-            if (kind == Send && _options.Pin) UdpSockets.PinInterface(socket, _options.InterfaceIndex);
+            if (_options.Pin) UdpSockets.PinInterface(socket, _options.InterfaceIndex);
             return socket;
         }
         catch
@@ -95,81 +81,59 @@ internal sealed class DhcpTransport : IDhcpTransport
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed.IsCancellationRequested, this);
-            _readers ??= [Task.Run(() => ReadAsync(Listen)), Task.Run(() => ReadAsync(Send))];
+            _listen.Start();
+            var token = _closed.Token;
+            _reader ??= Task.Run(() => DhcpSockets.ReadAsync(
+                () => Current(),
+                old => Reopen(old),
+                (data, interfaceIndex) =>
+                {
+                    if (interfaceIndex == _options.InterfaceIndex) Accept(Send, data);
+                },
+                token));
         }
         await foreach (var data in _queue.Reader.ReadAllAsync(c).ConfigureAwait(false))
             yield return data;
     }
 
-    private async Task ReadAsync(int kind)
+    private void Accept(int source, ReadOnlySpan<byte> data)
     {
-        var buffer = new byte[BufferSize];
-        var errors = 0;
-        var token = _closed.Token;
-        while (!token.IsCancellationRequested)
+        // 거르기 전에 알린다. 같은 망 검사는 PC 자신의 MAC으로 보낸 요청을 봐야 한다
+        if (data.Length >= 8 && data[0] == 1)
         {
             try
             {
-                var socket = _sockets[kind] ?? Reopen(kind, null);
-                var from = new IPEndPoint(IPAddress.Any, 0);
-                var result = await socket.ReceiveMessageFromAsync(buffer, SocketFlags.None, from, token).ConfigureAwait(false);
-                errors = 0;
-                if (result.PacketInformation.Interface != _options.InterfaceIndex) continue;
-                var data = buffer.AsSpan(0, result.ReceivedBytes);
-                if (!PacketFilter.Accept(data, _options.OwnMacs)) continue;
-                var copy = data.ToArray();
-                if (_duplicates.Add(kind, copy)) _queue.Writer.TryWrite(copy);
+                RequestSeen?.Invoke(BinaryPrimitives.ReadUInt32BigEndian(data[4..]));
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            catch (Exception e)
             {
-                return;
-            }
-            catch (SocketException e) when (_sockets[kind] is null && e.SocketErrorCode == SocketError.AddressNotAvailable)
-            {
-                try { await Task.Delay(AddressWait, token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return; }
-            }
-            catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionReset or SocketError.MessageSize)
-            {
-                // 잘린 자료나 ICMP 응답은 소켓 고장이 아니다
-            }
-            catch (Exception e) when (e is SocketException or ObjectDisposedException)
-            {
-                if (token.IsCancellationRequested) return;
-                System.Diagnostics.Trace.TraceWarning("DHCP receive failed: {0}", e.Message);
-                // 링크가 끊긴 동안 헛돌지 않게 쉬고, 되풀이되면 소켓을 새로 연다
-                try { await Task.Delay(RetryDelay, token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return; }
-                if (e is ObjectDisposedException || ++errors >= ErrorsBeforeReopen)
-                {
-                    errors = 0;
-                    try { Reopen(kind, _sockets[kind]); }
-                    catch (Exception x) when (x is SocketException or ObjectDisposedException)
-                    {
-                        System.Diagnostics.Trace.TraceWarning("DHCP socket reopen failed: {0}", x.Message);
-                    }
-                }
+                System.Diagnostics.Trace.TraceError("Event handler failed: {0}", e);
             }
         }
+        if (!PacketFilter.Accept(data, _options.OwnMacs)) return;
+        var copy = data.ToArray();
+        if (_duplicates.Add(source, copy)) _queue.Writer.TryWrite(copy);
     }
 
+    private Socket Current() => _send ?? Reopen(null);
+
     /// <summary>old가 아직 현재 소켓일 때만 새로 연다. 송신과 수신이 함께 부를 수 있다.</summary>
-    private Socket Reopen(int kind, Socket? old)
+    private Socket Reopen(Socket? old)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed.IsCancellationRequested, this);
-            if (_sockets[kind] is { } current && current != old) return current;
-            _sockets[kind]?.Dispose();
-            _sockets[kind] = null;
-            return _sockets[kind] = Open(kind);
+            if (_send is { } current && current != old) return current;
+            _send?.Dispose();
+            _send = null;
+            return _send = Open();
         }
     }
 
     public async Task SendAsync(byte[] data, IPEndPoint to, CancellationToken c)
     {
         ObjectDisposedException.ThrowIf(_closed.IsCancellationRequested, this);
-        var socket = _sockets[Send] ?? Reopen(Send, null);
+        var socket = Current();
         try
         {
             await socket.SendToAsync(data, SocketFlags.None, to, c).ConfigureAwait(false);
@@ -177,27 +141,30 @@ internal sealed class DhcpTransport : IDhcpTransport
         catch (Exception e) when (e is SocketException or ObjectDisposedException)
         {
             // 주소가 빠졌다 다시 붙은 경우를 위해 한 번만 새 소켓으로 보낸다
-            socket = Reopen(Send, socket);
+            socket = Reopen(socket);
             await socket.SendToAsync(data, SocketFlags.None, to, c).ConfigureAwait(false);
         }
     }
 
     internal void BreakSocketsForTest()
     {
-        foreach (var s in _sockets) s?.Dispose();
+        _send?.Dispose();
+        _listen.BreakSocketForTest();
     }
 
     public async ValueTask DisposeAsync()
     {
-        Task[]? readers;
+        Task? reader;
         lock (_gate)
         {
             if (_closed.IsCancellationRequested) return;
             _closed.Cancel();
-            readers = _readers;
-            foreach (var s in _sockets) s?.Dispose();
+            reader = _reader;
+            _send?.Dispose();
         }
-        if (readers is not null) await Task.WhenAll(readers).ConfigureAwait(false);
+        if (reader is not null) await reader.ConfigureAwait(false);
+        // 송신 소켓을 닫은 뒤에 놓아야 다음 검사가 우리 소켓에 걸리지 않는다
+        await _listen.DisposeAsync().ConfigureAwait(false);
         _queue.Writer.TryComplete();
     }
 }

@@ -8,10 +8,13 @@ namespace SimpleDhcp.Platform.Tests;
 /// <summary>각 단계의 호출 순서를 남기고, 지정한 단계에서 실패하거나 멈춘다.</summary>
 internal sealed class Steps
 {
-    private readonly List<string> _log = [];
+    private readonly List<string> _log = [], _byAdapter = [];
+    public int CountFor(string step, string adapterId) { lock (_log) return _byAdapter.Count(s => s == $"{step}:{adapterId}"); }
     public Dictionary<string, Exception> Fail { get; } = [];
     public string? HangAt { get; set; }
     public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>"단계" 또는 "단계:어댑터" 에서 시험이 풀어 줄 때까지 멈춘다.</summary>
+    public Dictionary<string, TaskCompletionSource> Gates { get; } = [];
 
     public IReadOnlyList<string> Log { get { lock (_log) return _log.ToArray(); } }
     public int Count(string step) => Log.Count(s => s == step);
@@ -22,9 +25,16 @@ internal sealed class Steps
         if (Fail.TryGetValue(step, out var e)) throw e;
     }
 
-    public async Task DoAsync(string step, CancellationToken cancel)
+    public async Task DoAsync(string step, CancellationToken cancel, string? adapterId = null)
     {
         Do(step);
+        if (adapterId is not null)
+        {
+            lock (_log) _byAdapter.Add($"{step}:{adapterId}");
+            if (Fail.TryGetValue($"{step}:{adapterId}", out var e)) throw e;
+            if (Gates.TryGetValue($"{step}:{adapterId}", out var own)) await own.Task.WaitAsync(cancel);
+        }
+        if (Gates.TryGetValue(step, out var gate)) await gate.Task.WaitAsync(cancel);
         if (HangAt != step) return;
         Hanging.TrySetResult();
         await Task.Delay(Timeout.Infinite, cancel);
@@ -39,6 +49,7 @@ internal sealed class FakeAdapters : IAdapterProvider
     public event Action? Changed;
     public IReadOnlyList<AdapterInfo> GetAdapters() { lock (_gate) return _list.ToArray(); }
     public void Set(params AdapterInfo[] list) { lock (_gate) _list = [.. list]; }
+    public void Replace(AdapterInfo one) { lock (_gate) _list = [.. _list.Select(a => a.Id == one.Id ? one : a)]; }
     public void RaiseChanged() => Changed?.Invoke();
     public void Dispose() => Disposed = true;
 }
@@ -49,21 +60,21 @@ internal sealed class FakeAddresses(Steps steps, FakeAdapters adapters) : IAddre
 
     public async Task<SavedAddress> CaptureAsync(AdapterInfo a, CancellationToken c)
     {
-        await steps.DoAsync("capture", c);
+        await steps.DoAsync("capture", c, a.Id);
         return new SavedAddress(a.Id, a.Name, AddressMethod.WindowsTemporary, [], null);
     }
 
     public async Task ApplyAsync(AdapterInfo a, IPAddress address, int prefix, CancellationToken c)
     {
-        await steps.DoAsync("apply", c);
-        adapters.Set(a with { Address = address, PrefixLength = prefix, Origin = AddressOrigin.Static });
+        await steps.DoAsync("apply", c, a.Id);
+        adapters.Replace(a with { Address = address, PrefixLength = prefix, Origin = AddressOrigin.Static });
     }
 
     public async Task RestoreAsync(SavedAddress saved, CancellationToken c)
     {
         Assert.False(c.IsCancellationRequested);
         Restored = saved;
-        await steps.DoAsync("restore", c);
+        await steps.DoAsync("restore", c, saved.AdapterId);
     }
 
     public Task AddTemporaryAsync(AdapterInfo a, IPAddress address, int prefix, CancellationToken c) => throw new NotSupportedException();
@@ -76,14 +87,23 @@ internal sealed class FakeFirewall(Steps steps) : IFirewall
 
     public async Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c)
     {
-        await steps.DoAsync("open", c);
+        await steps.DoAsync("open", c, a.Id);
         return Guidance;
     }
 
-    public async Task CloseAsync(CancellationToken c)
+    public async Task CloseAsync(string adapterId, CancellationToken c)
     {
         Assert.False(c.IsCancellationRequested);
-        await steps.DoAsync("close", c);
+        await steps.DoAsync("close", c, adapterId);
+    }
+
+    /// <summary>남은 규칙 정리. 단계 기록에는 넣지 않는다.</summary>
+    public List<string[]> Cleaned { get; } = [];
+
+    public Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c)
+    {
+        lock (Cleaned) Cleaned.Add([.. adapterIds]);
+        return steps.Fail.TryGetValue("clean", out var e) ? Task.FromException(e) : Task.CompletedTask;
     }
 }
 
@@ -91,29 +111,57 @@ internal sealed class FakeDetector(Steps steps) : IOtherServerDetector
 {
     public OtherServerResult Result { get; set; } = new(OtherServerStatus.NotFound, null, null);
 
-    public async Task<OtherServerResult> FindAsync(AdapterInfo a, CancellationToken c)
+    /// <summary>검사에 쓴 xid.</summary>
+    public Dictionary<string, uint> Xids { get; } = [];
+    /// <summary>DISCOVER가 나간 것처럼 시험이 끼어들 곳.</summary>
+    public Action<AdapterInfo, uint>? OnSend { get; set; }
+
+    public async Task<OtherServerResult> FindAsync(AdapterInfo a, uint xid, CancellationToken c)
     {
-        await steps.DoAsync("detect", c);
+        lock (Xids) Xids[a.Id] = xid;
+        OnSend?.Invoke(a, xid);
+        await steps.DoAsync("detect", c, a.Id);
         return Result;
     }
 }
 
 internal sealed class FakeStore(Steps steps) : IRestoreStore
 {
-    public SavedAddress? Saved { get; set; }
+    private readonly List<SavedAddress> _entries = [];
+    public IReadOnlyList<SavedAddress> Entries { get { lock (_entries) return _entries.ToArray(); } }
+    /// <summary>항목이 하나뿐인 시험에서 쓴다. 넣으면 그 항목 하나만 남는다.</summary>
+    public SavedAddress? Saved
+    {
+        get { lock (_entries) return _entries.Count == 0 ? null : _entries[^1]; }
+        set { lock (_entries) { _entries.Clear(); if (value is not null) _entries.Add(value); } }
+    }
+    public void Seed(params SavedAddress[] list) { lock (_entries) { _entries.Clear(); _entries.AddRange(list); } }
     public List<SavedAddress> History { get; } = [];
     public bool Locked { get; private set; }
     public bool LockTaken { get; set; }
+    public int Locks;
     public string FilePath => "restore.json";
-    public bool Exists => Saved is not null;
-    public SavedAddress? Load() { steps.Do("load"); return Saved; }
-    public void Save(SavedAddress saved) { steps.Do("save"); Saved = saved; History.Add(saved); }
-    public void Delete() { steps.Do("delete"); Saved = null; }
+    public bool Exists => Entries.Count > 0;
+    public IReadOnlyList<SavedAddress> Load() { steps.Do("load"); return Entries; }
+
+    public void Save(SavedAddress saved)
+    {
+        steps.Do("save");
+        lock (_entries)
+        {
+            _entries.RemoveAll(e => e.AdapterId == saved.AdapterId);
+            _entries.Add(saved);
+            History.Add(saved);
+        }
+    }
+
+    public void Delete(string adapterId) { steps.Do("delete"); lock (_entries) _entries.RemoveAll(e => e.AdapterId == adapterId); }
 
     public IDisposable? TryLock()
     {
         if (LockTaken || Locked) return null;
         Locked = true;
+        Locks++;
         return new Release(this);
     }
 
@@ -131,6 +179,9 @@ internal sealed class FakeTransport(Steps steps, int index) : IDhcpTransport
     public List<(byte[] Data, IPEndPoint To)> Sent { get; } = [];
     public int FailSends { get; set; }
 
+    public event Action<uint>? RequestSeen;
+    /// <summary>수신 소켓이 BOOTP 요청을 본 것처럼 알린다.</summary>
+    public void See(uint xid) => RequestSeen?.Invoke(xid);
     public void Deliver(byte[] data) => _incoming.Writer.TryWrite(data);
     public void Break() => _incoming.Writer.TryComplete(new SocketException((int)SocketError.NetworkDown));
 
@@ -177,13 +228,18 @@ internal sealed class Rig : IAsyncDisposable
     public FakeTimeProvider Time { get; } = new();
     public List<FakeTransport> Transports { get; } = [];
     public List<FakeProbe> Probes { get; } = [];
-    public ServerSession Session { get; }
+    public ServerManager Session { get; }
 
     private readonly List<SessionState> _states = [];
     private readonly List<LeaseEvent> _leases = [];
     private readonly List<SessionNotice> _notices = [];
     private readonly List<SessionError> _errors = [];
     private readonly List<DhcpActivity> _activity = [];
+    /// <summary>어댑터 ID와 함께 남긴 이벤트.</summary>
+    public List<(string? Id, object Event)> Tagged { get; } = [];
+    public T[] Of<T>(string? id) { lock (Tagged) return Tagged.Where(t => t.Id == id).Select(t => t.Event).OfType<T>().ToArray(); }
+    private void Tag(string? id, object e) { lock (Tagged) Tagged.Add((id, e)); }
+    public Dictionary<string, FakeTransport> Latest { get; } = [];
 
     public Rig()
     {
@@ -191,7 +247,7 @@ internal sealed class Rig : IAsyncDisposable
         Firewall = new(Steps);
         Detector = new(Steps);
         Store = new(Steps);
-        Session = new ServerSession(Dependencies());
+        Session = new ServerManager(Dependencies());
         Watch(Session);
     }
 
@@ -201,7 +257,7 @@ internal sealed class Rig : IAsyncDisposable
         {
             Steps.Do("transport");
             var t = new FakeTransport(Steps, a.Index);
-            lock (Transports) Transports.Add(t);
+            lock (Transports) { Transports.Add(t); Latest[a.Id] = t; }
             return t;
         },
         (_, _) => { var p = new FakeProbe(); lock (Probes) Probes.Add(p); return p; },
@@ -209,11 +265,11 @@ internal sealed class Rig : IAsyncDisposable
 
     public void Watch(IServerControl control)
     {
-        control.StateChanged += s => { lock (_states) _states.Add(s); };
-        control.LeaseChanged += e => { lock (_leases) _leases.Add(e); };
-        control.Notice += n => { lock (_notices) _notices.Add(n); };
-        control.Error += e => { lock (_errors) _errors.Add(e); };
-        control.Activity += a => { lock (_activity) _activity.Add(a); };
+        control.StateChanged += (id, s) => { Tag(id, s); lock (_states) _states.Add(s); };
+        control.LeaseChanged += (id, e) => { Tag(id, e); lock (_leases) _leases.Add(e); };
+        control.Notice += (id, n) => { Tag(id, n); lock (_notices) _notices.Add(n); };
+        control.Error += (id, e) => { Tag(id, e); lock (_errors) _errors.Add(e); };
+        control.Activity += (id, a) => { Tag(id, a); lock (_activity) _activity.Add(a); };
     }
 
     public IReadOnlyList<SessionState> States { get { lock (_states) return _states.ToArray(); } }
