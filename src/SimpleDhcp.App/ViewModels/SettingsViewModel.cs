@@ -17,6 +17,21 @@ public sealed class ReservationRow(UiText l) : ObservableObject
     public string Address { get => _address; set => Set(ref _address, value ?? ""); }
 }
 
+/// <summary>어댑터 하나의 부여 범위.</summary>
+public sealed class PoolRow(UiText l, string adapterId, string name, bool showName) : ObservableObject
+{
+    public UiText L { get; internal set; } = l;
+    public string AdapterId => adapterId;
+    public string Name => name;
+    public bool ShowName => showName;
+    private string _first = "", _last = "";
+    public string First { get => _first; set => Set(ref _first, value ?? ""); }
+    public string Last { get => _last; set => Set(ref _last, value ?? ""); }
+    public string Error { get; internal set; } = "";
+    public bool HasError => Error.Length > 0;
+    internal void Refresh() => Raise("");
+}
+
 /// <summary>설정 창. [저장]을 눌러야 반영하며, 모든 칸을 검증한 뒤에 한 번에 쓴다.</summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
@@ -27,8 +42,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _main = main;
         var s = main.Data.Settings;
-        PoolFirst = s.PoolFirst;
-        PoolLast = s.PoolLast;
+        var chosen = main.Adapters.Where(a => a.IsChecked).ToList();
+        foreach (var adapter in chosen)
+        {
+            var saved = main.SavedSettings(adapter.Id);
+            Pools.Add(new PoolRow(L, adapter.Id, adapter.Name, chosen.Count > 1) { First = saved.PoolFirst, Last = saved.PoolLast });
+        }
         LeaseMinutes = s.LeaseMinutes.ToString(CultureInfo.InvariantCulture);
         SendGateway = s.SendGateway;
         Dns = string.Join(", ", s.Dns);
@@ -44,8 +63,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public UiText L => _main.L;
-    public string PoolFirst { get; set; }
-    public string PoolLast { get; set; }
+    /// <summary>부여 범위는 고른 어댑터마다 따로 둔다.</summary>
+    public ObservableCollection<PoolRow> Pools { get; } = [];
+    public bool HasNoPools => Pools.Count == 0;
+    /// <summary>첫째 어댑터의 범위.</summary>
+    public string PoolFirst { get => Pools.FirstOrDefault()?.First ?? ""; set { if (Pools.FirstOrDefault() is { } row) row.First = value; } }
+    public string PoolLast { get => Pools.FirstOrDefault()?.Last ?? ""; set { if (Pools.FirstOrDefault() is { } row) row.Last = value; } }
     public string LeaseMinutes { get; set; }
     public bool SendGateway { get; set; }
     public string Dns { get; set; }
@@ -63,7 +86,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<string> Languages => [L.SetAuto, "한국어", "English"];
     public ObservableCollection<ReservationRow> Reservations { get; } = [];
 
-    public string PoolError { get; private set; } = "";
+    public string PoolError => Pools.FirstOrDefault(p => p.HasError)?.Error ?? "";
     public string LeaseError { get; private set; } = "";
     public string DnsError { get; private set; } = "";
     public string PortsError { get; private set; } = "";
@@ -79,9 +102,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool Save()
     {
-        var first = PoolFirst.Trim();
-        var last = PoolLast.Trim();
-        PoolError = CheckPool(first, last);
+        foreach (var pool in Pools) pool.Error = CheckPool(pool);
         LeaseError = Number(LeaseMinutes, 1, 7 * 24 * 60, out var lease) ? "" : L.ErrLease;
         ConcurrencyError = Number(Concurrency, 1, 256, out var concurrency) ? "" : L.ErrConcurrency;
         var dns = Dns.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
@@ -104,13 +125,21 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (!ok)
         {
             StatusText = "";
+            foreach (var pool in Pools) pool.Refresh();
             Raise("");
             return false;
         }
 
         var s = _main.Data.Settings;
-        s.PoolFirst = first;
-        s.PoolLast = last;
+        foreach (var pool in Pools)
+        {
+            var entry = _main.SavedSettings(pool.AdapterId);
+            entry.PoolFirst = pool.First.Trim();
+            entry.PoolLast = pool.Last.Trim();
+            s.Upsert(entry);
+        }
+        // 옛 실행 파일이 읽는 값
+        if (Pools.FirstOrDefault() is { } primary) (s.PoolFirst, s.PoolLast) = (primary.First.Trim(), primary.Last.Trim());
         s.LeaseMinutes = lease;
         s.SendGateway = SendGateway;
         s.Dns = dns.Distinct().ToList();
@@ -127,6 +156,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         NeedsRestart = _main.NeedsRestart;
         StatusText = NeedsRestart ? L.SetNextStart : L.SetSaved;
         foreach (var row in Reservations) row.L = L;
+        foreach (var pool in Pools)
+        {
+            pool.L = L;
+            pool.Refresh();
+        }
         Raise("");
         return true;
     }
@@ -134,20 +168,23 @@ public sealed partial class SettingsViewModel : ObservableObject
     private static bool Number(string text, int min, int max, out int value)
         => int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
 
-    private DhcpServerConfig? Base()
-        => _main.ServerSetting is { } server ? DhcpConfigRules.CreateDefault(server.Address, server.Prefix) : null;
+    private DhcpServerConfig? Base(string adapterId)
+        => _main.Adapters.FirstOrDefault(r => r.Id == adapterId) is { } row && MainViewModel.ServerSetting(row) is { } server
+            ? DhcpConfigRules.CreateDefault(server.Address, server.Prefix) : null;
 
-    private string CheckPool(string first, string last)
+    private string CheckPool(PoolRow row)
     {
+        var first = row.First.Trim();
+        var last = row.Last.Trim();
         if (first.Length == 0 && last.Length == 0) return "";
         if (first.Length == 0 || last.Length == 0) return L.ErrPoolBoth;
         if (MainViewModel.ParseAddress(first) is not { } from || MainViewModel.ParseAddress(last) is not { } to)
             return L.ErrAddress;
         if (Ipv4.ToUInt(from) > Ipv4.ToUInt(to)) return Rule("pool-order");
-        var s = _main.Data.Settings;
+        var saved = _main.SavedSettings(row.AdapterId);
         // 다른 대역에서 저장해 둔 값을 건드리지 않았으면 다른 설정의 저장을 막지 않는다
-        if (first == s.PoolFirst && last == s.PoolLast) return "";
-        return Base() is { } config && DhcpConfigRules.Validate(config with { PoolFirst = from, PoolLast = to }) is { } code
+        if (first == saved.PoolFirst && last == saved.PoolLast) return "";
+        return Base(row.AdapterId) is { } config && DhcpConfigRules.Validate(config with { PoolFirst = from, PoolLast = to }) is { } code
             ? Rule(code) : "";
     }
 
@@ -164,14 +201,20 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (MainViewModel.ParseAddress(addressText) is not { } address) return L.Format("err_row", mac, L.ErrAddress);
             if (result.ContainsKey(mac.ToString()) || !used.Add(addressText)) return L.Format("err_duplicate", mac + " " + addressText);
             var unchanged = _main.Data.Reservations.TryGetValue(mac.ToString(), out var saved) && saved == addressText;
-            if (!unchanged && Base() is { } config)
-            {
-                var one = config with { Reservations = new Dictionary<MacAddress, IPAddress> { [mac] = address } };
-                if (DhcpConfigRules.Validate(one) is { } code) return L.Format("err_row", mac, Rule(code));
-            }
+            if (!unchanged && ReservationRule(mac, address) is { } code) return L.Format("err_row", mac, Rule(code));
             result[mac.ToString()] = addressText;
         }
         return "";
+    }
+
+    /// <summary>고른 어댑터 어느 대역에도 쓸 수 없으면 그 이유. 대역이 든 어댑터의 것을 먼저 고른다.</summary>
+    private string? ReservationRule(MacAddress mac, IPAddress address)
+    {
+        var rules = Pools.Select(p => Base(p.AdapterId)).OfType<DhcpServerConfig>()
+            .OrderByDescending(c => Ipv4.SameSubnet(address, c.ServerAddress, c.PrefixLength))
+            .Select(c => DhcpConfigRules.Validate(c with { Reservations = new Dictionary<MacAddress, IPAddress> { [mac] = address } }))
+            .ToList();
+        return rules.Count == 0 || rules.Contains(null) ? null : rules[0];
     }
 
     private string Rule(string code) => Strings.Get("config." + code, L.Language);

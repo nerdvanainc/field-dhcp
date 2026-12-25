@@ -10,12 +10,12 @@ public enum DeviceKind { Dhcp, Static }
 /// <param name="FirstSeen">모르면 null.</param>
 public sealed record DeviceRow(
     string Alias, string Address, string Mac, string Vendor, string HostName, DeviceKind Kind,
-    DateTimeOffset? FirstSeen, DateTimeOffset LastSeen, IReadOnlyList<ServiceInfo> Services);
+    DateTimeOffset? FirstSeen, DateTimeOffset LastSeen, IReadOnlyList<ServiceInfo> Services, string Adapter = "");
 
 /// <summary>장비 목록 CSV(설계 12장).</summary>
 public static class DeviceCsv
 {
-    private static readonly string[] Columns = ["alias", "ip", "mac", "vendor", "host", "type", "first", "last", "services"];
+    private static readonly string[] Columns = ["alias", "ip", "mac", "vendor", "host", "type", "adapter", "first", "last", "services"];
 
     public static string Build(IEnumerable<DeviceRow> rows, string language, TimeZoneInfo zone)
     {
@@ -35,6 +35,7 @@ public static class DeviceCsv
                     DeviceKind.Static => Strings.Get("ui.csv_static", language),
                     _ => throw new ArgumentOutOfRangeException(nameof(rows), row.Kind, "Unknown device kind"),
                 },
+                row.Adapter,
                 row.FirstSeen is { } first ? Time(first) : "",
                 Time(row.LastSeen),
                 string.Join("; ", row.Services.Select(s => Service(s, language))),

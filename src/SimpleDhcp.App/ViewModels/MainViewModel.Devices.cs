@@ -7,6 +7,7 @@ using SimpleDhcp.Core.Dhcp;
 using SimpleDhcp.Core.Services;
 using SimpleDhcp.Core.Storage;
 using SimpleDhcp.Core.Text;
+using SimpleDhcp.Platform;
 
 namespace SimpleDhcp.App.ViewModels;
 
@@ -19,7 +20,8 @@ public sealed partial class MainViewModel
 
     private readonly Dictionary<MacAddress, (IPAddress Address, DateTimeOffset At)> _lastGrant = new();
     private ScanSchedule _schedule = null!;
-    private CancellationTokenSource _serverCancel = new();
+    /// <summary>어댑터별로, 서버가 멈추면 취소하는 것.</summary>
+    private readonly Dictionary<string, CancellationTokenSource> _scanCancel = [];
     private IReadOnlyList<int> _autoPorts = KnownPorts.Default;
     private int _concurrency = 64, _pendingScans;
     private ITimer? _copiedTimer;
@@ -43,6 +45,37 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>
+    /// 이 장비를 확인할 수 있는 동작 중인 어댑터. 저장 파일에서 불러온 것처럼 어댑터를 모르면 대역으로 찾는다.
+    /// </summary>
+    private string? ScanOwner(DeviceCardViewModel card)
+    {
+        if (card.AdapterId is { } own && StateOf(own) == SessionState.Running) return own;
+        var running = _states.Where(p => p.Value == SessionState.Running).Select(p => p.Key).ToList();
+        var bySubnet = card.Address is { } address
+            ? running.FirstOrDefault(id => _configs.TryGetValue(id, out var c)
+                && Ipv4.SameSubnet(address, c.ServerAddress, c.PrefixLength))
+            : null;
+        return bySubnet ?? (card.AdapterId is null && running.Count == 1 ? running[0] : null);
+    }
+
+    /// <summary>어댑터가 멈출 때 함께 그만둘 장비.</summary>
+    private List<DeviceCardViewModel> DevicesOn(string adapterId)
+        => Devices.Where(c => c.AdapterId == adapterId || ScanOwner(c) == adapterId).ToList();
+
+    private CancellationToken ScanToken(string adapterId)
+    {
+        if (!_scanCancel.TryGetValue(adapterId, out var source)) _scanCancel[adapterId] = source = new();
+        return source.Token;
+    }
+
+    private void RefreshCard(DeviceCardViewModel card)
+    {
+        card.CanScan = ScanOwner(card) is not null;
+        card.AdapterName = ShowNames && card.AdapterId is { } id ? NameOf(id) : "";
+        card.Refresh();
+    }
+
     private void ReadScanSettings()
     {
         _autoPorts = _data.Settings.PortList();
@@ -57,7 +90,6 @@ public sealed partial class MainViewModel
         {
             Vendor = _deps.Vendors.Find(mac) ?? "",
             IsReserved = _data.Reservations.ContainsKey(mac.ToString()),
-            CanScan = IsRunning,
             SshUser = () => _data.Settings.SshUser,
         };
         card.Alias = _data.Aliases.GetValueOrDefault(mac.ToString(), "");
@@ -90,18 +122,21 @@ public sealed partial class MainViewModel
     private void OnLeaseChanged(string adapterId, LeaseEvent e) => _deps.Post(() =>
     {
         if (_disposed) return;
-        Diagnose(e);
+        Diagnose(adapterId, e);
         if (e.Kind == LeaseEventKind.PoolExhausted)
         {
-            Add(AppMessage("app.pool-exhausted"));
+            Add(AppMessage(adapterId, "app.pool-exhausted"));
+            RaiseState();
             return;
         }
         if (e.Lease is not { } lease) return;
         var card = Device(lease.Mac);
+        // 장비가 다른 어댑터로 옮겨 간 뒤에 옛 어댑터에서 온 것
+        var stale = card?.AdapterId is { } owner && owner != adapterId;
         switch (e.Kind)
         {
             case LeaseEventKind.Granted:
-                Granted(card, lease);
+                Granted(card, lease, adapterId);
                 break;
             case LeaseEventKind.Renewed:
                 if (card is null)
@@ -109,17 +144,26 @@ public sealed partial class MainViewModel
                     card = NewCard(lease.Mac);
                     Cards.Insert(0, card);
                 }
-                else if (!lease.Address.Equals(card.Address)) StartOver(card);
+                else if (!lease.Address.Equals(card.Address))
+                {
+                    _schedule.Cancel(lease.Mac);
+                    StartOver(card);
+                }
+                card.AdapterId = adapterId;
                 Update(card, lease);
+                RefreshCard(card);
                 Store(lease);
                 break;
             case LeaseEventKind.Released:
+                if (stale) return;
                 Stop(lease.Mac, card);
                 if (card is not null) Update(card, lease);
                 Store(lease);
                 break;
             case LeaseEventKind.Declined:
-                Add(AppMessage("app.declined", lease.Address.ToString()));
+                Add(AppMessage(adapterId, "app.declined", lease.Address.ToString()));
+                RaiseState();
+                if (stale) return;
                 Stop(lease.Mac, card);
                 if (card is null || !lease.Address.Equals(card.Address)) break;
                 card.ExpiresAt = lease.ExpiresAt;
@@ -133,7 +177,7 @@ public sealed partial class MainViewModel
         Raise(nameof(IsEmpty));
     });
 
-    private void Granted(DeviceCardViewModel? card, Lease lease)
+    private void Granted(DeviceCardViewModel? card, Lease lease, string adapterId)
     {
         var changed = card?.Address is { } old && !old.Equals(lease.Address);
         if (card is null)
@@ -147,7 +191,9 @@ public sealed partial class MainViewModel
             var index = Cards.IndexOf(card);
             if (index > 0) Cards.Move(index, 0);
         }
+        card.AdapterId = adapterId;
         Update(card, lease);
+        RefreshCard(card);
         Store(lease);
 
         // 장비가 연달아 요청해 같은 주소를 다시 받는 일이 있다
@@ -159,6 +205,7 @@ public sealed partial class MainViewModel
         {
             var name = card.Alias.Length > 0 ? card.Alias : card.HasHostName ? card.HostName : L.NewDevice;
             var detail = card.MacLine + (card.HasHostName ? "\n" + card.HostName : "");
+            if (ShowNames) detail = Join(NameOf(adapterId), detail);
             Notify(new DeviceAlert(name, (changed ? L.AlertChanged : L.AlertGranted) + " · " + card.IpText, detail, card.IpText, false));
         }
 
@@ -198,19 +245,18 @@ public sealed partial class MainViewModel
         card.Refresh();
     }
 
-    private void StopScans()
+    private void StopScans(string adapterId, IReadOnlyList<DeviceCardViewModel> cards)
     {
-        // 새 토큰을 먼저 두어야 취소 뒤에 시작하는 작업이 영향을 받지 않는다
-        var old = _serverCancel;
-        _serverCancel = new CancellationTokenSource();
-        foreach (var card in Devices.ToList()) Stop(card.Mac, card);
-        old.Cancel();
+        // 먼저 빼 두어야 취소 뒤에 시작하는 작업이 영향을 받지 않는다
+        _scanCancel.Remove(adapterId, out var old);
+        foreach (var card in cards) Stop(card.Mac, card);
+        old?.Cancel();
     }
 
     private void DisposeDevices()
     {
         _schedule.Dispose();
-        _serverCancel.Cancel();
+        foreach (var source in _scanCancel.Values) source.Cancel();
         foreach (var card in Devices) card.CancelWork();
         _copiedTimer?.Dispose();
     }
@@ -224,7 +270,8 @@ public sealed partial class MainViewModel
         try
         {
             var ready = new TaskCompletionSource<(DeviceCardViewModel, CancellationToken)?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _deps.Post(() => ready.TrySetResult(Device(mac) is { } found && IsRunning ? (found, _serverCancel.Token) : null));
+            _deps.Post(() => ready.TrySetResult(Device(mac) is { } found && ScanOwner(found) is { } owner
+                ? (found, ScanToken(owner)) : null));
             if (await ready.Task.WaitAsync(token).ConfigureAwait(false) is not var (card, server)) return;
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, server, card.Work.Token);
@@ -264,9 +311,9 @@ public sealed partial class MainViewModel
     private void Apply(DeviceCardViewModel card, IPAddress address, IReadOnlyList<int> ports,
         IReadOnlyList<ServiceInfo> result, bool user)
     {
-        if (_disposed || !IsRunning || !address.Equals(card.Address)) return;
+        if (_disposed || ScanOwner(card) is not { } owner || !address.Equals(card.Address)) return;
         // 링크가 끊긴 순간의 결과는 "열린 포트 없음"이 된다
-        if (_linkDown)
+        if (_linkDown.Contains(owner))
         {
             SetScan(card, ScanState.Discarded);
             return;
@@ -281,8 +328,8 @@ public sealed partial class MainViewModel
     /// <summary>"서비스 다시 확인". 자동 목록과 지금 보이는 포트를 확인해 결과로 바꾼다.</summary>
     public async Task RecheckAsync(DeviceCardViewModel card)
     {
-        if (!card.CanRecheck || card.Address is not { } address) return;
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_serverCancel.Token, card.Work.Token);
+        if (!card.CanRecheck || card.Address is not { } address || ScanOwner(card) is not { } owner) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ScanToken(owner), card.Work.Token);
         var token = linked.Token;
         Interlocked.Increment(ref _pendingScans);
         card.IsRechecking = true;
@@ -319,8 +366,8 @@ public sealed partial class MainViewModel
     /// <summary>1~65535 전체 확인. 같은 장비의 다른 확인과 동시에 돌지 않는다.</summary>
     public async Task FullScanAsync(DeviceCardViewModel card)
     {
-        if (!card.CanStartFullScan || card.Address is not { } address) return;
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_serverCancel.Token, card.Work.Token);
+        if (!card.CanStartFullScan || card.Address is not { } address || ScanOwner(card) is not { } owner) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ScanToken(owner), card.Work.Token);
         var token = linked.Token;
         Interlocked.Increment(ref _pendingScans);
         card.FullCancel = linked;
@@ -415,7 +462,8 @@ public sealed partial class MainViewModel
             ShowOnCard(card, L.Format("terminal_opened", command));
             return;
         }
-        Add(AppMessage(TerminalMessageCode(error)));
+        Add(AppMessage(null, TerminalMessageCode(error)));
+        RaiseState();
         await CopyCommandAsync(card, command);
     }
 
@@ -527,8 +575,13 @@ public sealed partial class MainViewModel
 
     private async Task PushReservationsAsync()
     {
-        if (!IsActive || _runningConfig is not { } config) return;
-        var usable = UsableReservations(config);
+        if (!IsActive) return;
+        var configs = _configs.Where(p => IsRowRunningOrStarting(p.Key)).Select(p => p.Value).ToList();
+        if (configs.Count == 0) return;
+        // 어댑터마다 자기 대역의 것만 쓴다
+        var usable = new Dictionary<MacAddress, IPAddress>();
+        foreach (var config in configs)
+            foreach (var (mac, address) in UsableReservations(config)) usable[mac] = address;
         try { await Task.Run(() => _deps.Control.SetReservationsAsync(usable)); }
         catch (Exception e) { Trace.TraceWarning("Cannot set reservations: {0}", e.Message); }
     }

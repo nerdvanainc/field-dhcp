@@ -7,14 +7,17 @@ namespace SimpleDhcp.App.ViewModels;
 public sealed partial class MainViewModel
 {
     /// <summary>서버를 다시 시작해야 반영되는 설정.</summary>
-    internal sealed record StartSettings(string PoolFirst, string PoolLast, int LeaseMinutes, bool SendGateway, string Dns);
+    internal sealed record StartSettings(string Pools, int LeaseMinutes, bool SendGateway, string Dns);
 
     private StartSettings? _startedWith;
+    /// <summary>마지막으로 시작할 때 고른 어댑터.</summary>
+    private List<string> _startedIds = [];
 
     private StartSettings Snapshot()
     {
         var s = _data.Settings;
-        return new(s.PoolFirst, s.PoolLast, s.LeaseMinutes, s.SendGateway, string.Join(",", s.Dns));
+        var pools = _startedIds.Select(id => SavedSettings(id)).Select(a => $"{a.Id}={a.PoolFirst}-{a.PoolLast}");
+        return new(string.Join(";", pools), s.LeaseMinutes, s.SendGateway, string.Join(",", s.Dns));
     }
 
     internal bool NeedsRestart => IsActive && _startedWith is not null && _startedWith != Snapshot();
@@ -25,7 +28,7 @@ public sealed partial class MainViewModel
         ApplyLanguage();
         RefreshReservations();
         // 접속 명령에 사용자 이름이 들어간다
-        foreach (var card in Devices) card.Refresh();
+        RaiseState();
         Changed();
         await PushReservationsAsync();
     }
@@ -35,9 +38,8 @@ public sealed partial class MainViewModel
         var language = Strings.ResolveLanguage(_data.Settings.Language, _ui);
         if (language == Language) return;
         L = new UiText(language);
-        foreach (var message in Messages) message.Apply(L);
+        foreach (var message in Messages.Concat(Adapters.SelectMany(a => a.Errors)).Distinct()) message.Apply(L);
         foreach (var card in Devices) card.ApplyLanguage(L);
-        foreach (var item in Adapters) item.Update(item.Info, Describe(item.Info));
         RaiseState();
     }
 }

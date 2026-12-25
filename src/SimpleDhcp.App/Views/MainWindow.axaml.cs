@@ -131,6 +131,13 @@ public partial class MainWindow : Window
     private async void Start_Click(object? sender, RoutedEventArgs e) => await _vm.StartAsync();
     private async void Stop_Click(object? sender, RoutedEventArgs e) => await _vm.StopAsync();
     private async void Restore_Click(object? sender, RoutedEventArgs e) => await _vm.RestoreAsync();
+    private async void Retry_Click(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as StyledElement)?.DataContext is AdapterItem row) await _vm.RetryAsync(row);
+    }
+
+    private void Virtual_Click(object? sender, RoutedEventArgs e) => _vm.ShowVirtual = !_vm.ShowVirtual;
+
     private void Settings_Click(object? sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
 
     private async void Export_Click(object? sender, RoutedEventArgs e)

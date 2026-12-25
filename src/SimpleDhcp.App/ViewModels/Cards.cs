@@ -60,6 +60,11 @@ public sealed class DeviceCardViewModel(MacAddress mac, UiText l) : CardViewMode
     public bool IsReserved { get; internal set; }
     /// <summary>MAC, 제조사 줄.</summary>
     public string MacLine => Vendor.Length > 0 ? MacText + " · " + Vendor : MacText;
+    /// <summary>이 장비에 IP를 준 어댑터. 저장 파일에서 불러온 것은 모른다(null).</summary>
+    public string? AdapterId { get; internal set; }
+    /// <summary>둘 이상 동작 중일 때 보이는 이름.</summary>
+    public string AdapterName { get; internal set; } = "";
+    public bool HasAdapterName => AdapterName.Length > 0;
     public string GrantedText => L.Format("granted", GrantedAt.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
         + (IsOffline ? " · " + L.Offline : "");
     public string ReserveMenuText => IsReserved ? L.MenuUnreserve : L.MenuReserve;

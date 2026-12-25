@@ -10,13 +10,24 @@
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="18,4,18,14" Spacing="4">
                 <TextBlock Classes="section" Text="{Binding L.SetPool}" TextWrapping="Wrap"/>
-                <Grid ColumnDefinitions="Auto,*,Auto,*">
-                    <TextBlock Classes="muted" Text="{Binding L.SetFirst}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBox x:Name="PoolFirstBox" Grid.Column="1" Text="{Binding PoolFirst, Mode=TwoWay}"/>
-                    <TextBlock Grid.Column="2" Classes="muted" Text="{Binding L.SetLast}" VerticalAlignment="Center" Margin="12,0,8,0"/>
-                    <TextBox x:Name="PoolLastBox" Grid.Column="3" Text="{Binding PoolLast, Mode=TwoWay}"/>
-                </Grid>
-                <TextBlock x:Name="PoolError" Classes="error small" Text="{Binding PoolError}" IsVisible="{Binding PoolError.Length}"/>
+                <TextBlock Classes="muted small" Text="{Binding L.SetPoolNone}" IsVisible="{Binding HasNoPools}"/>
+                <ItemsControl ItemsSource="{Binding Pools}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PoolRow">
+                            <StackPanel Spacing="3" Margin="0,0,0,4">
+                                <TextBlock Classes="muted small" Text="{Binding Name}" IsVisible="{Binding ShowName}"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <Grid ColumnDefinitions="Auto,*,Auto,*">
+                                    <TextBlock Classes="muted" Text="{Binding L.SetFirst}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="PoolFirstBox" Grid.Column="1" Text="{Binding First, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Column="2" Classes="muted" Text="{Binding L.SetLast}" VerticalAlignment="Center" Margin="12,0,8,0"/>
+                                    <TextBox x:Name="PoolLastBox" Grid.Column="3" Text="{Binding Last, Mode=TwoWay}"/>
+                                </Grid>
+                                <TextBlock x:Name="PoolError" Classes="error small" Text="{Binding Error}" IsVisible="{Binding HasError}"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
                 <TextBlock Classes="section" Text="{Binding L.SetLease}"/>
                 <TextBox x:Name="LeaseBox" Text="{Binding LeaseMinutes, Mode=TwoWay}" Width="120" HorizontalAlignment="Left"/>

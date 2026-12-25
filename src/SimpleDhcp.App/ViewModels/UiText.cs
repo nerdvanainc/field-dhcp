@@ -25,6 +25,14 @@ public sealed class UiText(string language)
     public string StateStopping => Get("state_stopping");
     public string StateFaulted => Get("state_faulted");
     public string Range => Get("range");
+    public string StateQueued => Get("state_queued");
+    public string StateFailed => Get("state_failed");
+    public string Retry => Get("retry");
+    public string VirtualShow => Get("virtual_show");
+    public string VirtualHide => Get("virtual_hide");
+    public string ConfirmAdapter => Get("confirm_adapter");
+    public string StartDeclined => Get("start_declined");
+    public string SetPoolNone => Get("set_pool_none");
     public string StaticHint => Get("static_hint");
     public string Wired => Get("wired");
     public string Wireless => Get("wireless");

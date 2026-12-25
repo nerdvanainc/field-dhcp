@@ -67,7 +67,7 @@ public class WindowTests
         var (_, window) = await Show();
         Click(window, Find<Button>(window, "IpButton"));
         Assert.Equal("192.168.100.100", await window.Clipboard!.TryGetTextAsync());
-        Assert.False(Find<ComboBox>(window, "AdapterBox").IsEffectivelyEnabled);
+        Assert.False(Find<CheckBox>(window, "AdapterCheck").IsEffectivelyEnabled);
         Assert.False(Find<TextBox>(window, "AddressBox").IsEffectivelyEnabled);
         Assert.True(Find<Button>(window, "StopButton").IsVisible);
         Assert.True(Find<Button>(window, "FullScanButton").IsEffectivelyEnabled);

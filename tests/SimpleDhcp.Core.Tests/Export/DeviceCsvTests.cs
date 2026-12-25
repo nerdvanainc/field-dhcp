@@ -22,17 +22,21 @@ public sealed class DeviceCsvTests
     {
         var text = DeviceCsv.Build([Row(services: [new(22, ServiceKind.Ssh, true, "SSH-2.0"), new(502, ServiceKind.Modbus, false, null),
             new(1234, ServiceKind.Unknown, true, null)])], "en", Kst);
-        Assert.Equal("Alias,IP,MAC,Vendor,Host name,Type,First seen,Last seen,Services\r\n"
-            + "bench,192.0.2.100,02:00:00:00:00:01,Vendor,alpha,DHCP,2026-03-02 09:00:00,2026-03-02 09:01:30,22 SSH; 502 Modbus ?; 1234\r\n", text);
-        Assert.StartsWith("별명,IP,MAC,제조사,호스트 이름,종류,처음 본 시각,마지막 시각,서비스\r\n", DeviceCsv.Build([], "ko", Kst));
+        Assert.Equal("Alias,IP,MAC,Vendor,Host name,Type,Adapter,First seen,Last seen,Services\r\n"
+            + "bench,192.0.2.100,02:00:00:00:00:01,Vendor,alpha,DHCP,,2026-03-02 09:00:00,2026-03-02 09:01:30,22 SSH; 502 Modbus ?; 1234\r\n", text);
+        Assert.StartsWith("별명,IP,MAC,제조사,호스트 이름,종류,어댑터,처음 본 시각,마지막 시각,서비스\r\n", DeviceCsv.Build([], "ko", Kst));
     }
 
     [Fact]
     public void 고정_IP_장비는_종류가_다르고_모르는_시각은_비운다()
     {
         Assert.Contains(",고정 IP,", Line(Row(kind: DeviceKind.Static), "ko"));
-        Assert.Contains(",DHCP,,2026-03-02", Line(Row() with { FirstSeen = null }));
+        Assert.Contains(",DHCP,,,2026-03-02", Line(Row() with { FirstSeen = null }));
     }
+
+    [Fact]
+    public void 어댑터_열은_종류_다음이고_수식도_막는다()
+        => Assert.Contains(",DHCP,'=Ethernet 2,2026-03-02", Line(Row() with { Adapter = "=Ethernet 2" }));
 
     [Theory]
     [InlineData("a,b", "\"a,b\"")]

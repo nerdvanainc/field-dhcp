@@ -12,6 +12,7 @@ internal static class AppDataNormalizer
     private const int MaxHostNameLength = 63;
     private const int MaxLeaseMinutes = 7 * 24 * 60;
     private const int MaxScanConcurrency = 256;
+    private const int MaxAdapterIdLength = 256;
 
     public static AppData Normalize(AppData data)
     {
@@ -68,11 +69,31 @@ internal static class AppDataNormalizer
         s.Ports = KnownPorts.TryParseList(s.Ports, out _) ? s.Ports.Trim() : "";
         s.StaticSubnets = (s.StaticSubnets ?? new()).Select(Subnet).OfType<string>().Distinct().ToList();
         if (s.StaticSubnets.Count == 0) s.StaticSubnets = defaults.StaticSubnets;
+        s.SelectedAdapters = Last((s.SelectedAdapters ?? new()).Where(IsAdapterId).Distinct());
+        var adapters = new List<AdapterSettings>();
+        var ids = new HashSet<string>();
+        foreach (var a in s.Adapters ?? new())
+        {
+            if (a is null || !IsAdapterId(a.Id) || !ids.Add(a.Id)) continue;
+            a.Address = Address(a.Address) ?? "";
+            a.PoolFirst = Address(a.PoolFirst) ?? "";
+            a.PoolLast = Address(a.PoolLast) ?? "";
+            if (a.PrefixLength is < 8 or > 30) a.PrefixLength = 24;
+            adapters.Add(a);
+        }
+        s.Adapters = Last(adapters);
+        if (!IsAdapterId(s.AdapterId)) s.AdapterId = "";
+        s.Migrate();
         s.Left = Coordinate(s.Left);
         s.Top = Coordinate(s.Top);
         s.Width = Size(s.Width);
         s.Height = Size(s.Height);
     }
+
+    private static bool IsAdapterId(string? id)
+        => id is { Length: > 0 and <= MaxAdapterIdLength } && !id.Any(char.IsControl);
+
+    private static List<T> Last<T>(IEnumerable<T> items) => items.TakeLast(AppSettings.MaxAdapters).ToList();
 
     private static string CommandText(string? text, int maxLength)
         => text is not null && text.Length <= maxLength && !text.Any(char.IsControl) ? text.Trim() : "";

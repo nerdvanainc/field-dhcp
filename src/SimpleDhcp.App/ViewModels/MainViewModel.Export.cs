@@ -35,7 +35,8 @@ public sealed partial class MainViewModel
     {
         var record = _data.Leases.FirstOrDefault(r => r.Mac == card.MacText);
         return new DeviceRow(card.Alias, card.IpText, card.MacText, card.Vendor, card.HostName, DeviceKind.Dhcp,
-            record?.FirstSeenAt, _seen[card.Mac], card.Services.Select(s => s.Info).ToList());
+            record?.FirstSeenAt, _seen[card.Mac], card.Services.Select(s => s.Info).ToList(),
+            card.AdapterId is { } id ? NameOf(id) : "");
     }).ToList();
 
     public async Task ExportAsync()
@@ -52,11 +53,13 @@ public sealed partial class MainViewModel
             await stream.WriteAsync(bytes);
             await stream.FlushAsync();
             Remove("app.export-failed");
+            RaiseState();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Trace.TraceWarning("Cannot export the device list: {0}", e.Message);
-            Add(AppMessage("app.export-failed", e.Message));
+            Add(AppMessage(null, "app.export-failed", e.Message));
+            RaiseState();
         }
     }
 }

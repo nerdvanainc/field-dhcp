@@ -3,10 +3,28 @@ using SimpleDhcp.Core.Services;
 
 namespace SimpleDhcp.Core.Storage;
 
+/// <summary>어댑터 하나의 설정. 빈 문자열은 "자동"이다.</summary>
+public sealed class AdapterSettings
+{
+    public string Id { get; set; } = "";
+    public string Address { get; set; } = "";
+    public int PrefixLength { get; set; } = 24;
+    public string PoolFirst { get; set; } = "";
+    public string PoolLast { get; set; } = "";
+}
+
 /// <summary>설정. System.Text.Json은 필드를 무시하므로 속성으로 둔다. IP는 문자열이며 빈 값은 "자동"이다.</summary>
 public sealed class AppSettings
 {
+    /// <summary>어댑터별 설정과 고른 어댑터를 저장하는 개수 상한. 넘으면 오래 쓰지 않은 것부터 버린다.</summary>
+    public const int MaxAdapters = 32;
+
     public string Language { get; set; } = "auto";
+    /// <summary>고른 어댑터. 지금 없는 것(USB 랜)도 남겨 둔다.</summary>
+    public List<string> SelectedAdapters { get; set; } = new();
+    /// <summary>어댑터별 PC IP와 부여 범위. 뒤에 있는 것이 최근에 쓴 것이다.</summary>
+    public List<AdapterSettings> Adapters { get; set; } = new();
+    // 아래 다섯은 어댑터 하나만 쓰던 때의 설정이다. 읽어서 옮기고, 옛 실행 파일을 위해 첫째 어댑터의 값을 함께 쓴다
     public string AdapterId { get; set; } = "";
     public string ServerAddress { get; set; } = "";
     public int PrefixLength { get; set; } = 24;
@@ -32,6 +50,28 @@ public sealed class AppSettings
     public double? Top { get; set; }
     public double? Width { get; set; }
     public double? Height { get; set; }
+
+    public AdapterSettings? Find(string adapterId) => Adapters.FirstOrDefault(a => a.Id == adapterId);
+
+    /// <summary>어댑터 설정을 넣거나 바꾼다.</summary>
+    public void Upsert(AdapterSettings settings)
+    {
+        Adapters.RemoveAll(a => a.Id == settings.Id);
+        Adapters.Add(settings);
+        if (Adapters.Count > MaxAdapters) Adapters.RemoveRange(0, Adapters.Count - MaxAdapters);
+    }
+
+    /// <summary>예전 설정(어댑터 하나)을 어댑터별 설정으로 옮긴다. 이미 새 형식이면 아무것도 하지 않는다.</summary>
+    public void Migrate()
+    {
+        if (AdapterId.Length == 0) return;
+        if (SelectedAdapters.Count == 0) SelectedAdapters.Add(AdapterId);
+        if (Adapters.Count == 0 && (ServerAddress.Length > 0 || PoolFirst.Length > 0 || PoolLast.Length > 0))
+            Adapters.Add(new AdapterSettings
+            {
+                Id = AdapterId, Address = ServerAddress, PrefixLength = PrefixLength, PoolFirst = PoolFirst, PoolLast = PoolLast,
+            });
+    }
 
     public IReadOnlyList<int> PortList() => KnownPorts.TryParseList(Ports, out var ports) ? ports : KnownPorts.Default;
 

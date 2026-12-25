@@ -110,3 +110,18 @@ public class DhcpConfigRulesTests
         Assert.Equal(expected, DhcpConfigRules.Validate(config));
     }
 }
+
+public sealed class SuggestAmongAdaptersTests
+{
+    private static System.Net.IPAddress Ip(string text) => System.Net.IPAddress.Parse(text);
+
+    [Fact]
+    public void 이미_정한_대역을_피한다()
+        => Assert.Equal(Ip("192.168.102.1"), DhcpConfigRules.SuggestServer(
+            new (System.Net.IPAddress, int)[] { (Ip("192.168.100.1"), 24), (Ip("192.168.101.9"), 24) }));
+
+    [Fact]
+    public void 넓은_대역도_피한다()
+        => Assert.Equal(Ip("172.16.100.1"), DhcpConfigRules.SuggestServer(
+            new (System.Net.IPAddress, int)[] { (Ip("192.168.0.1"), 16) }));
+}

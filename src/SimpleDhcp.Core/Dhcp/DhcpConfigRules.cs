@@ -73,12 +73,16 @@ public static class DhcpConfigRules
 
     /// <summary>다른 어댑터의 대역과 겹치지 않는 /24의 .1 주소.</summary>
     public static IPAddress SuggestServer(IReadOnlyList<AdapterInfo> others)
+        => SuggestServer(others.Where(a => a.Address is { } used && IsIpv4(used) && a.PrefixLength is > 0 and <= 32)
+            .Select(a => (a.Address!, a.PrefixLength)).ToList());
+
+    /// <summary>이미 쓰는 대역(PC의 어댑터와 함께 켤 어댑터)과 겹치지 않는 /24의 .1 주소.</summary>
+    public static IPAddress SuggestServer(IReadOnlyList<(IPAddress Address, int Prefix)> used)
     {
         var candidates = Enumerable.Range(100, 155).Concat(Enumerable.Range(0, 100)).Select(n => $"192.168.{n}.1")
             .Append("172.16.100.1").Append("10.100.100.1")
             .Select(IPAddress.Parse);
-        return candidates.FirstOrDefault(c => !others.Any(a =>
-                a.Address is { } used && IsIpv4(used) && a.PrefixLength is > 0 and <= 32 && Ipv4.Overlaps(c, 24, used, a.PrefixLength)))
+        return candidates.FirstOrDefault(c => !used.Any(u => Ipv4.Overlaps(c, 24, u.Address, u.Prefix)))
             ?? IPAddress.Parse("192.168.100.1");
     }
 

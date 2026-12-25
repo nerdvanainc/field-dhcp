@@ -54,7 +54,13 @@
                         <TextBlock Classes="small" Text="{Binding MacLine}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding MacLine}"/>
                         <TextBlock x:Name="HostText" Classes="small" Text="{Binding HostName}" IsVisible="{Binding HasHostName}"
                                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding HostName}"/>
-                        <TextBlock Classes="muted small" Text="{Binding GrantedText}" TextTrimming="CharacterEllipsis"/>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <Border Classes="service" Margin="0,0,6,0" IsVisible="{Binding HasAdapterName}" MaxWidth="180">
+                                <TextBlock x:Name="CardAdapter" Text="{Binding AdapterName}" TextTrimming="CharacterEllipsis"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding GrantedText}" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </Grid>
                         <ItemsControl ItemsSource="{Binding Services}" IsVisible="{Binding HasServices}" Margin="0,3,0,-4">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
@@ -85,35 +91,71 @@
         <Grid RowDefinitions="Auto,Auto,Auto,*">
             <Border Background="{StaticResource BgBrush}" BorderBrush="{StaticResource BorderLineBrush}" BorderThickness="0,0,0,1" Padding="14,12,14,8">
                 <StackPanel Spacing="8">
-                    <Grid ColumnDefinitions="64,*,Auto">
-                        <TextBlock Classes="muted" Text="{Binding L.Adapter}" VerticalAlignment="Center"/>
-                        <ComboBox x:Name="AdapterBox" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Adapters}"
-                                  SelectedItem="{Binding SelectedAdapter, Mode=TwoWay}" IsEnabled="{Binding CanEditNetwork}">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate x:DataType="vm:AdapterItem">
-                                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <Button x:Name="SettingsButton" Grid.Column="2" Content="{Binding L.Settings}" Margin="10,0,0,0" Click="Settings_Click"/>
+                    <!-- 열 너비는 아래 어댑터 줄과 맞춘다 -->
+                    <Grid ColumnDefinitions="*,118,58,78" Margin="0,0,9,0">
+                        <TextBlock Classes="muted" Text="{Binding L.Adapter}" VerticalAlignment="Bottom"/>
+                        <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding L.PcIp}" VerticalAlignment="Bottom"/>
+                        <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding L.Prefix}" Margin="14,0,0,0" VerticalAlignment="Bottom"/>
+                        <Button x:Name="SettingsButton" Grid.Column="3" Content="{Binding L.Settings}" HorizontalAlignment="Right" Margin="0,0,-9,0"
+                                Click="Settings_Click"/>
                     </Grid>
-                    <Grid ColumnDefinitions="64,150,Auto,56,*,Auto,Auto,Auto">
-                        <TextBlock Classes="muted" Text="{Binding L.PcIp}" VerticalAlignment="Center"/>
-                        <TextBox x:Name="AddressBox" Grid.Column="1" Text="{Binding AddressText, Mode=TwoWay}" IsEnabled="{Binding CanEditAddress}"/>
-                        <TextBlock Grid.Column="2" Text="/" Margin="6,0" VerticalAlignment="Center"/>
-                        <TextBox x:Name="PrefixBox" Grid.Column="3" Text="{Binding PrefixText, Mode=TwoWay}" IsEnabled="{Binding CanEditAddress}"
-                                 ToolTip.Tip="{Binding L.Prefix}" MinWidth="0"/>
-                        <TextBlock x:Name="StateLine" Grid.Column="4" Text="{Binding StateText}" FontWeight="SemiBold" Margin="14,0,8,0"
+                    <!-- 어댑터가 많아도 장비 목록 자리를 남긴다 -->
+                    <Border BorderBrush="{StaticResource BorderLineBrush}" BorderThickness="1" CornerRadius="5">
+                        <ScrollViewer x:Name="AdapterScroll" MaxHeight="156" HorizontalScrollBarVisibility="Disabled"
+                                      AllowAutoHide="False">
+                            <StackPanel Margin="8,3">
+                                <ItemsControl x:Name="AdapterList" ItemsSource="{Binding Adapters}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:AdapterItem">
+                                            <StackPanel x:Name="AdapterRow" IsVisible="{Binding IsShown}" Margin="0,2">
+                                                <Grid ColumnDefinitions="Auto,*,118,Auto,44,78">
+                                                    <CheckBox x:Name="AdapterCheck" Classes="adapter" IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                                              IsEnabled="{Binding CanCheck}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Label}" ToolTip.Tip="{Binding Tip}" Margin="2,0,8,0"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBox x:Name="AddressBox" Grid.Column="2" Text="{Binding AddressText, Mode=TwoWay}"
+                                                             IsEnabled="{Binding CanEditAddress}" MinWidth="0"/>
+                                                    <TextBlock Grid.Column="3" Text="/" Margin="4,0" VerticalAlignment="Center"/>
+                                                    <TextBox x:Name="PrefixBox" Grid.Column="4" Text="{Binding PrefixText, Mode=TwoWay}"
+                                                             IsEnabled="{Binding CanEditAddress}" ToolTip.Tip="{Binding L.Prefix}" MinWidth="0"/>
+                                                    <TextBlock Grid.Column="5" Classes="small status" Classes.running="{Binding IsRunning}"
+                                                               Classes.failed="{Binding IsFailed}" Text="{Binding StatusText}" Margin="8,0,0,0"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding StatusText}"/>
+                                                </Grid>
+                                                <TextBlock Classes="muted small" Text="{Binding DetailText}" IsVisible="{Binding HasDetail}"
+                                                           Margin="24,1,0,0" TextWrapping="Wrap"/>
+                                                <Grid ColumnDefinitions="*,Auto" Margin="24,2,0,0" IsVisible="{Binding HasError}">
+                                                    <StackPanel>
+                                                        <TextBlock x:Name="RowError" Classes="error small" Text="{Binding ErrorText}" TextWrapping="Wrap"/>
+                                                        <SelectableTextBlock Classes="muted small" Text="{Binding ErrorDetail}"
+                                                                             IsVisible="{Binding HasErrorDetail}" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <Button x:Name="RetryButton" Grid.Column="1" Classes="outline" Content="{Binding L.Retry}"
+                                                            IsVisible="{Binding CanRetry}" VerticalAlignment="Top" Margin="8,0,0,0"
+                                                            Click="Retry_Click"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Button x:Name="VirtualButton" Classes="flat" Content="{Binding VirtualToggleText}"
+                                        IsVisible="{Binding HasVirtualToggle}" HorizontalAlignment="Left" FontSize="11" Click="Virtual_Click"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                        <TextBlock x:Name="StateLine" Text="{Binding StateText}" FontWeight="SemiBold" Margin="0,0,8,0"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                        <Button x:Name="RestoreButton" Grid.Column="5" Content="{Binding L.Restore}" IsVisible="{Binding CanRestore}"
+                        <Button x:Name="RestoreButton" Grid.Column="1" Content="{Binding L.Restore}" IsVisible="{Binding CanRestore}"
                                 Margin="0,0,8,0" Click="Restore_Click"/>
-                        <Button x:Name="StartButton" Grid.Column="6" Classes="primary" Content="{Binding L.Start}" MinWidth="80"
+                        <Button x:Name="StartButton" Grid.Column="2" Classes="primary" Content="{Binding L.Start}" MinWidth="80"
                                 HorizontalContentAlignment="Center" IsVisible="{Binding !CanStop}" IsEnabled="{Binding CanStart}" Click="Start_Click"/>
-                        <Button x:Name="StopButton" Grid.Column="7" Content="{Binding L.Stop}" MinWidth="80" HorizontalContentAlignment="Center"
+                        <Button x:Name="StopButton" Grid.Column="3" Content="{Binding L.Stop}" MinWidth="80" HorizontalContentAlignment="Center"
                                 IsVisible="{Binding CanStop}" Click="Stop_Click"/>
                     </Grid>
                     <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowSubRow}">
-                        <TextBlock Classes="muted small" Text="{Binding SubText}" IsVisible="{Binding SubText.Length}" Margin="64,0,0,0"
+                        <TextBlock Classes="muted small" Text="{Binding SubText}" IsVisible="{Binding SubText.Length}"
                                    VerticalAlignment="Center" TextWrapping="Wrap"/>
                         <Button x:Name="ExportButton" Grid.Column="1" Classes="outline" Content="{Binding L.Export}" Margin="8,0,0,0"
                                 IsVisible="{Binding CanExport}" Click="Export_Click"/>
@@ -124,11 +166,11 @@
                 <ItemsControl ItemsSource="{Binding Messages}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:MessageViewModel">
-                            <Border Margin="10,6,10,0" Padding="10,6" CornerRadius="5" BorderThickness="1"
+                            <Border IsVisible="{Binding !OnRow}" Margin="10,6,10,0" Padding="10,6" CornerRadius="5" BorderThickness="1"
                                     BorderBrush="{StaticResource BorderLineBrush}" Background="{StaticResource InputBgBrush}">
                                 <Grid ColumnDefinitions="*,Auto,Auto">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Classes.error="{Binding IsError}"/>
+                                        <TextBlock Text="{Binding Heading}" TextWrapping="Wrap" Classes.error="{Binding IsError}"/>
                                         <SelectableTextBlock Classes="muted small" Text="{Binding Detail}" IsVisible="{Binding HasDetail}"
                                                              TextWrapping="Wrap"/>
                                     </StackPanel>
@@ -142,9 +184,17 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
-            <!-- 연결 진단. 고정 IP 장비 찾기 단추는 작업 5에서 여기에 붙인다 -->
-            <Border x:Name="AdviceLine" Grid.Row="2" Classes="advice" Classes.info="{Binding IsAdviceInfo}" IsVisible="{Binding HasAdvice}">
-                <TextBlock x:Name="AdviceText" Text="{Binding AdviceText}" TextWrapping="Wrap"/>
+            <!-- 연결 진단. 고정 IP 장비 찾기 단추는 작업 5에서 NoRequest인 줄에 붙인다 -->
+            <Border x:Name="AdviceLine" Grid.Row="2" IsVisible="{Binding HasAdvice}">
+                <ItemsControl ItemsSource="{Binding Advices}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:AdviceItem">
+                            <Border Classes="advice" Classes.info="{Binding IsInfo}">
+                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </Border>
             <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="0,4,0,8">

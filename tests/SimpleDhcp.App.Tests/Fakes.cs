@@ -14,19 +14,27 @@ namespace SimpleDhcp.App.Tests;
 
 internal sealed class FakeControl : IServerControl
 {
-    /// <summary>마지막으로 시작을 요청한 어댑터.</summary>
+    private readonly Dictionary<string, SessionState> _states = [];
+
+    /// <summary>마지막으로 시작을 요청한 어댑터. 어댑터를 지정하지 않은 사건은 이 어댑터의 것이다.</summary>
     public string AdapterId = "eth";
-    public SessionState State { get; private set; }
+    public SessionState State => GetState(AdapterId);
     public IReadOnlyDictionary<string, SessionState> States
-        => State == SessionState.Stopped ? new Dictionary<string, SessionState>() : new() { [AdapterId] = State };
-    public SessionState GetState(string adapterId) => adapterId == AdapterId ? State : SessionState.Stopped;
+    {
+        get { lock (_states) return new Dictionary<string, SessionState>(_states); }
+    }
+    public SessionState GetState(string adapterId)
+    {
+        lock (_states) return _states.GetValueOrDefault(adapterId);
+    }
     public event Action<string, SessionState>? StateChanged;
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
     public event Action<string, DhcpActivity>? Activity;
 
-    public void Seen(DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(AdapterId, new DhcpActivity(kind, mac));
+    public void Seen(DhcpActivityKind kind, MacAddress mac) => SeenOn(AdapterId, kind, mac);
+    public void SeenOn(string id, DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(id, new DhcpActivity(kind, mac));
 
     public readonly List<SessionRequest> Starts = [];
     public readonly List<IReadOnlyDictionary<MacAddress, IPAddress>> Reservations = [];
@@ -36,38 +44,54 @@ internal sealed class FakeControl : IServerControl
     public Func<Task> OnDispose = () => Task.CompletedTask;
     public bool RestoreResult = true;
 
-    public void Set(SessionState state)
+    public void Set(SessionState state) => Set(AdapterId, state);
+
+    public void Set(string id, SessionState state)
     {
-        State = state;
-        StateChanged?.Invoke(AdapterId, state);
+        lock (_states)
+        {
+            if (state == SessionState.Stopped) _states.Remove(id);
+            else _states[id] = state;
+        }
+        StateChanged?.Invoke(id, state);
     }
 
-    public void Lease(LeaseEventKind kind, Lease? lease) => LeaseChanged?.Invoke(AdapterId, new LeaseEvent(kind, lease, null));
-    public void Tell(string code, params string[] args) => Notice?.Invoke(AdapterId, new SessionNotice(code, args));
-    public void Fail(string code, params string[] args) => Error?.Invoke(AdapterId, new SessionError(code, args));
+    public void Lease(LeaseEventKind kind, Lease? lease) => LeaseOn(AdapterId, kind, lease);
+    public void LeaseOn(string id, LeaseEventKind kind, Lease? lease) => LeaseChanged?.Invoke(id, new LeaseEvent(kind, lease, null));
+    public void Tell(string code, params string[] args) => TellOn(AdapterId, code, args);
+    public void TellOn(string? id, string code, params string[] args) => Notice?.Invoke(id, new SessionNotice(code, args));
+    public void Fail(string code, params string[] args) => FailOn(AdapterId, code, args);
+    public void FailOn(string? id, string code, params string[] args) => Error?.Invoke(id, new SessionError(code, args));
 
     /// <summary>오류 하나를 내고 실패하는 시작.</summary>
-    public void Reject(string code, params string[] args) => OnStart.Enqueue(_ =>
+    public void Reject(string code, params string[] args) => OnStart.Enqueue(request =>
     {
-        Fail(code, args);
-        Set(SessionState.Stopped);
+        FailOn(request.AdapterId, code, args);
+        Set(request.AdapterId, SessionState.Stopped);
         return Task.FromResult(false);
+    });
+
+    /// <summary>그대로 성공하는 시작. 뒤에 다른 동작을 넣을 때 자리를 채운다.</summary>
+    public void Accept() => OnStart.Enqueue(request =>
+    {
+        Set(request.AdapterId, SessionState.Running);
+        return Task.FromResult(true);
     });
 
     public async Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default)
     {
         Starts.Add(request);
         AdapterId = request.AdapterId;
-        Set(SessionState.Checking);
+        Set(request.AdapterId, SessionState.Checking);
         if (OnStart.Count > 0) return await OnStart.Dequeue()(request);
-        Set(SessionState.Running);
+        Set(request.AdapterId, SessionState.Running);
         return true;
     }
 
     public Task StopAsync(string? adapterId = null, CancellationToken cancel = default)
     {
         Stops++;
-        if (State != SessionState.Stopped) Set(SessionState.Stopped);
+        foreach (var id in States.Keys.Where(id => adapterId is null || id == adapterId)) Set(id, SessionState.Stopped);
         return Task.CompletedTask;
     }
 
@@ -185,13 +209,14 @@ internal sealed class Harness
     public readonly List<Uri> Opened = [];
     public int Dirty;
 
-    public Harness(AppData? data = null, string language = "en", Action<Harness>? before = null, ITerminal? terminal = null)
+    public Harness(AppData? data = null, string language = "en", Action<Harness>? before = null, ITerminal? terminal = null,
+        Action<Action>? post = null)
     {
         Data = data ?? new AppData();
         Data.Settings.Language = language;
         before?.Invoke(this);
         Vm = new MainViewModel(Data, new MainDependencies(Control, Adapters, Restore, Scan, VendorDatabase.LoadEmbedded(),
-            Time, a => a(), Sound, terminal), CultureInfo.InvariantCulture);
+            Time, post ?? (a => a()), Sound, terminal), CultureInfo.InvariantCulture);
         Vm.Alert += Alerts.Add;
         Vm.DataChanged += () => Dirty++;
         Vm.Confirm = request =>

@@ -71,6 +71,26 @@
         <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
     </Style>
 
+    <!-- 어댑터 목록의 확인란과 동작 상태 -->
+    <Style Selector="CheckBox.adapter">
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <!-- 확인란 틀은 위에서부터 32 높이를 쓴다. 줄 높이에 맞춰 가운데 오게 위아래를 줄인다 -->
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="Width" Value="22"/>
+        <Setter Property="Margin" Value="0,-4"/>
+    </Style>
+    <Style Selector="TextBlock.status">
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+    </Style>
+    <Style Selector="TextBlock.status.running">
+        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+    </Style>
+    <Style Selector="TextBlock.status.failed">
+        <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
+    </Style>
+
     <!-- 평평한 작은 버튼 (헤더, 카드) -->
     <Style Selector="Button.flat">
         <Setter Property="Background" Value="Transparent"/>

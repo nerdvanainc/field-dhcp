@@ -20,6 +20,13 @@ internal static class DemoData
         new("7C:DF:A1:4B:20:9C", "192.0.2.102", "motor-ctrl", "모터 제어 보드", "Motor controller"),
     ];
 
+    /// <summary>둘째 어댑터(demo-usb)의 장비.</summary>
+    public static readonly Device[] UsbDevices =
+    [
+        new("00:1B:21:6A:40:10", "198.51.100.100", "plc-line2", "2라인 PLC", "Line 2 PLC"),
+        new("DC:A6:32:8E:55:21", "198.51.100.101", "kiosk", "", ""),
+    ];
+
     private static readonly Device Old = new("24:6F:28:90:AB:CD", "192.0.2.110", "esp32-A490CD", "온습도 센서", "Humidity sensor");
 
     public static AppData Create(DateTimeOffset now, string language)
@@ -28,11 +35,14 @@ internal static class DemoData
         data.Settings.Language = language;
         data.Settings.AdapterId = "demo-eth";
         data.Settings.ServerAddress = "192.0.2.1";
+        data.Settings.SelectedAdapters = ["demo-eth", "demo-usb"];
+        data.Settings.Upsert(new AdapterSettings { Id = "demo-eth", Address = "192.0.2.1" });
+        data.Settings.Upsert(new AdapterSettings { Id = "demo-usb", Address = "198.51.100.1" });
         data.Leases.Add(new LeaseRecord
         {
             Mac = Old.Mac, Address = Old.Address, HostName = Old.Host, GrantedAt = now.AddDays(-1), ExpiresAt = now.AddHours(-23),
         });
-        foreach (var d in Devices.Append(Old))
+        foreach (var d in Devices.Concat(UsbDevices).Append(Old))
         {
             var alias = language == "ko" ? d.Ko : d.En;
             if (alias.Length > 0) data.Aliases[d.Mac] = alias;
@@ -43,67 +53,80 @@ internal static class DemoData
 }
 
 /// <summary>권한도 네트워크도 쓰지 않는 서버. 잠시 뒤 가짜 장비에 IP를 준 것처럼 알린다.</summary>
-/// <param name="beforeGrant">첫 OFFER와 부여 사이의 기다림. 그동안 연결 진단 안내가 보인다.</param>
+/// <param name="beforeGrant">첫 어댑터의 첫 OFFER와 부여 사이의 기다림. 그동안 연결 진단 안내가 보인다.</param>
 internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<CancellationToken, Task> beforeGrant) : IServerControl
 {
-    private CancellationTokenSource? _run;
-    private string _adapterId = "";
-    private SessionState _state;
+    private readonly Dictionary<string, (SessionState State, CancellationTokenSource Run)> _running = [];
+
+    /// <summary>다른 DHCP 서버가 있는 것처럼 시작에 실패할 어댑터. 화면 캡처에 쓴다.</summary>
+    public HashSet<string> Failing { get; } = [];
 
     public IReadOnlyDictionary<string, SessionState> States
-        => _state == SessionState.Stopped ? new Dictionary<string, SessionState>() : new() { [_adapterId] = _state };
-    public SessionState GetState(string adapterId) => adapterId == _adapterId ? _state : SessionState.Stopped;
+    {
+        get { lock (_running) return _running.ToDictionary(p => p.Key, p => p.Value.State); }
+    }
+    public SessionState GetState(string adapterId)
+    {
+        lock (_running) return _running.TryGetValue(adapterId, out var one) ? one.State : SessionState.Stopped;
+    }
     public event Action<string, SessionState>? StateChanged;
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string?, SessionNotice>? Notice { add { } remove { } }
-    public event Action<string?, SessionError>? Error { add { } remove { } }
+    public event Action<string?, SessionError>? Error;
 
-    private void Set(SessionState state)
+    private void Set(string id, SessionState state, CancellationTokenSource run)
     {
-        _state = state;
-        StateChanged?.Invoke(_adapterId, state);
+        lock (_running) _running[id] = (state, run);
+        StateChanged?.Invoke(id, state);
     }
 
     public async Task<bool> StartAsync(SessionRequest request, CancellationToken cancel = default)
     {
+        var id = request.AdapterId;
         var run = new CancellationTokenSource();
-        _run = run;
-        _adapterId = request.AdapterId;
         try
         {
-            Set(SessionState.Checking);
+            Set(id, SessionState.Checking, run);
             await Task.Delay(step, time, run.Token);
-            Set(SessionState.Starting);
+            if (Failing.Contains(id))
+            {
+                Error?.Invoke(id, new SessionError(ErrorCodes.OtherServer, ["198.51.100.254"]));
+                await StopAsync(id, cancel);
+                return false;
+            }
+            Set(id, SessionState.Starting, run);
             await Task.Delay(step, time, run.Token);
-            Set(SessionState.Running);
+            Set(id, SessionState.Running, run);
         }
         catch (OperationCanceledException)
         {
             return false;
         }
-        _ = GrantAsync(run.Token);
+        _ = GrantAsync(id, run.Token);
         return true;
     }
 
-    private async Task GrantAsync(CancellationToken cancel)
+    private async Task GrantAsync(string id, CancellationToken cancel)
     {
         try
         {
+            var usb = id == "demo-usb";
+            var devices = usb ? DemoData.UsbDevices : DemoData.Devices;
             await Task.Delay(step, time, cancel);
-            MacAddress.TryParse(DemoData.Devices[0].Mac, out var first);
-            Activity?.Invoke(_adapterId, new(DhcpActivityKind.Discover, first));
-            Activity?.Invoke(_adapterId, new(DhcpActivityKind.Offer, first));
-            await beforeGrant(cancel);
-            foreach (var device in DemoData.Devices)
+            MacAddress.TryParse(devices[0].Mac, out var first);
+            Activity?.Invoke(id, new(DhcpActivityKind.Discover, first));
+            Activity?.Invoke(id, new(DhcpActivityKind.Offer, first));
+            if (!usb) await beforeGrant(cancel);
+            foreach (var device in devices)
             {
                 await Task.Delay(step, time, cancel);
                 MacAddress.TryParse(device.Mac, out var mac);
-                Activity?.Invoke(_adapterId, new(DhcpActivityKind.Request, mac));
+                Activity?.Invoke(id, new(DhcpActivityKind.Request, mac));
                 var now = time.GetUtcNow();
                 var lease = new Lease(mac, IPAddress.Parse(device.Address), device.Host.Length > 0 ? device.Host : null,
                     now, now.AddHours(1));
-                LeaseChanged?.Invoke(_adapterId, new LeaseEvent(LeaseEventKind.Granted, lease, null));
+                LeaseChanged?.Invoke(id, new LeaseEvent(LeaseEventKind.Granted, lease, null));
             }
         }
         catch (OperationCanceledException) { }
@@ -111,9 +134,17 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
 
     public Task StopAsync(string? adapterId = null, CancellationToken cancel = default)
     {
-        if (adapterId is not null && adapterId != _adapterId) return Task.CompletedTask;
-        _run?.Cancel();
-        if (_state != SessionState.Stopped) Set(SessionState.Stopped);
+        List<(string Id, CancellationTokenSource Run)> targets;
+        lock (_running)
+        {
+            targets = _running.Where(p => adapterId is null || p.Key == adapterId).Select(p => (p.Key, p.Value.Run)).ToList();
+            foreach (var (id, _) in targets) _running.Remove(id);
+        }
+        foreach (var (id, run) in targets)
+        {
+            run.Cancel();
+            StateChanged?.Invoke(id, SessionState.Stopped);
+        }
         return Task.CompletedTask;
     }
 
@@ -133,8 +164,12 @@ internal sealed class DemoAdapters : IAdapterProvider
     [
         new("demo-eth", "Ethernet", "Demo Ethernet", 1, new MacAddress(0x020000000001), true, true, false, false,
             AddressOrigin.LinkLocal, IPAddress.Parse("169.254.10.20"), 16),
+        new("demo-usb", "USB LAN", "Demo USB Ethernet", 3, new MacAddress(0x020000000003), true, true, false, false,
+            AddressOrigin.LinkLocal, IPAddress.Parse("169.254.30.40"), 16),
         new("demo-wifi", "Wi-Fi", "Demo Wi-Fi", 2, new MacAddress(0x020000000002), true, false, false, true,
-            AddressOrigin.Dhcp, IPAddress.Parse("198.51.100.23"), 24),
+            AddressOrigin.Dhcp, IPAddress.Parse("203.0.113.23"), 24),
+        new("demo-virtual", "vEthernet (WSL)", "Demo virtual adapter", 4, new MacAddress(0x020000000004), true, true, true, false,
+            AddressOrigin.Static, IPAddress.Parse("172.28.0.1"), 20),
     ];
 
     public void Dispose() { }

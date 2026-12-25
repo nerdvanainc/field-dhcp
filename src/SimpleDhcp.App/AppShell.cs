@@ -284,6 +284,8 @@ internal sealed class AppShell
     /// <summary>캡처에서 진단 안내를 찍은 뒤 데모 장비에 IP를 주기 시작한다.</summary>
     internal void ReleaseDemoGrants() => _demoGrant.TrySetResult();
 
+    internal void FailDemoAdapter(string id) => ((DemoControl)_control).Failing.Add(id);
+
     internal void ShowNoticeSample(DeviceAlert alert) => ShowAlert(alert);
     internal NoticeWindow? Notices => _notices;
 

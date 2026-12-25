@@ -25,6 +25,9 @@ internal static class Screenshots
             await vm.RefreshAdaptersAsync();
             shell.Window.Width = 640;
             shell.Window.Height = 760;
+            // 어댑터 하나만 고른 모습부터 찍는다
+            var usb = vm.Adapters.Single(a => a.Id == "demo-usb");
+            usb.IsChecked = false;
             await Settle();
             Save(shell.Window, File("main-stopped"));
 
@@ -94,6 +97,8 @@ internal static class Screenshots
             Save(ping, File("ping"));
             ping.Close();
 
+            await MultiAsync(shell, usb, File);
+
             shell.Window.ShowExiting();
             await Settle();
             Save(shell.Window, File("exiting"));
@@ -104,6 +109,50 @@ internal static class Screenshots
             Console.Error.WriteLine("Screenshot failed: " + e);
             shell.CloseForScreenshot(1);
         }
+    }
+
+    /// <summary>어댑터 두 개: 목록, 동시 동작, 하나만 실패, 설정 창.</summary>
+    private static async Task MultiAsync(AppShell shell, AdapterItem usb, Func<string, string> file)
+    {
+        var vm = shell.Model;
+        // 중지 알림은 화면 스레드로 나중에 오므로 다 받은 뒤에 다음 조작을 한다
+        async Task Stop()
+        {
+            await vm.StopAsync();
+            await Settle();
+            if (vm.IsActive) throw new InvalidOperationException("The demo server did not stop");
+        }
+
+        await Stop();
+        foreach (var message in vm.Messages.ToList()) vm.Dismiss(message);
+        shell.Window.Width = 640;
+        usb.IsChecked = true;
+        await Settle();
+        Save(shell.Window, file("main-multi-stopped"));
+
+        var settings = new SettingsWindow(new SettingsViewModel(vm)) { Height = 420 };
+        settings.Show();
+        await Settle();
+        Save(settings, file("settings-multi"));
+        settings.Close();
+
+        await vm.StartAsync();
+        await Task.Delay(3500);
+        await Settle();
+        Save(shell.Window, file("main-multi"));
+
+        await Stop();
+        shell.FailDemoAdapter(usb.Id);
+        await vm.StartAsync();
+        await Task.Delay(3500);
+        await Settle();
+        if (!usb.HasError) throw new InvalidOperationException("The demo adapter did not fail");
+        Save(shell.Window, file("main-multi-error"));
+        shell.Window.Width = 520;
+        await Settle();
+        Save(shell.Window, file("main-multi-narrow"));
+        shell.Window.Width = 640;
+        await Stop();
     }
 
     // 묶음 갱신과 배치, 첫 그리기가 끝날 시간을 준다
