@@ -25,6 +25,7 @@ internal static class HelperConnection
         session.Notice += (id, n) => Send(new NoticeMessage(n.Code, [.. n.Args], id));
         session.Error += (id, e) => Send(new ErrorMessage(e.Code, [.. e.Args], id));
         session.Activity += (id, a) => Send(new ActivityMessage(id, a.Kind.ToString(), a.Mac.ToString()));
+        session.TimeServed += (id, a) => Send(new TimeServedMessage(id, a.ToString()));
 
         using var broken = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var writer = Task.Run(async () =>

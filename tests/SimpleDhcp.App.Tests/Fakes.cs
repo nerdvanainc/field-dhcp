@@ -25,6 +25,7 @@ internal sealed class FakeControl : IServerControl
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
     public event Action<string, DhcpActivity>? Activity;
+    public event Action<string, IPAddress>? TimeServed { add { } remove { } }
 
     public void Seen(DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(AdapterId, new DhcpActivity(kind, mac));
 
@@ -117,6 +118,8 @@ internal sealed class FakeRestore : IRestoreStore
     }
     public void Save(SavedAddress saved) { }
     public void Delete(string adapterId) => Deletes++;
+    public bool TimeServiceStopped => false;
+    public void SetTimeServiceStopped(bool stopped) { }
     public IDisposable? TryLock() => null;
 }
 

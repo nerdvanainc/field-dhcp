@@ -89,6 +89,21 @@ public sealed class RemoteMultiAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 시간_서버_설정과_시각을_받아_간_장비가_파이프를_건넌다()
+    {
+        var request = RequestA() with { Config = RequestA().Config with { TimeServer = true } };
+        Assert.True(await Control.StartAsync(request));
+        var data = new byte[48];
+        data[0] = 4 << 3 | 3;
+        _rig.Ntp[A].Deliver(data, new IPEndPoint(IPAddress.Parse("192.168.100.100"), 123));
+        await _rig.Until(() => _rig.TimeServed.Count == 1);
+        Assert.Equal((A, IPAddress.Parse("192.168.100.100")), _rig.TimeServed[0]);
+        await Control.StopAsync();
+        await _rig.Until(() => _rig.Notices.Contains(NoticeCodes.TimeServiceRestarted));
+        Assert.True(_rig.TimeService.Running);
+    }
+
+    [Fact]
     public async Task 오류는_어댑터_ID와_함께_전해진다()
     {
         Assert.True(await Control.StartAsync(RequestA()));

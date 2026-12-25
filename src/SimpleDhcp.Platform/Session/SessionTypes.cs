@@ -34,7 +34,11 @@ public static class ErrorCodes
         HelperPeerRejected = "helper-peer-rejected", ProtocolError = "protocol-error",
         TooManyReservations = "too-many-reservations",
         // 어댑터 여러 개
-        TooManyAdapters = "too-many-adapters", SubnetOverlap = "subnet-overlap", SameNetwork = "same-network";
+        TooManyAdapters = "too-many-adapters", SubnetOverlap = "subnet-overlap", SameNetwork = "same-network",
+        // 시간 서버. DHCP는 계속 동작한다
+        TimeServiceStopFailed = "time-service-stop-failed", TimeServiceStartFailed = "time-service-start-failed",
+        TimePortInUse = "time-port-in-use", TimeFirewallFailed = "time-firewall-failed",
+        TimeServerFailed = "time-server-failed";
 }
 
 public static class NoticeCodes
@@ -46,6 +50,7 @@ public static class NoticeCodes
         AddressReapplyFailed = "address-reapply-failed", AddressMissing = "address-missing",
         TransportRecreated = "transport-recreated", TransportRecreateFailed = "transport-recreate-failed",
         SendFailed = "send-failed", PacketFailed = "packet-failed",
+        TimeServiceStopped = "time-service-stopped", TimeServiceRestarted = "time-service-restarted",
         // 아래는 화면 쪽 클라이언트가 낸다
         ElevationCancelled = "elevation-cancelled", RestorePending = "restore-pending";
 }
@@ -65,6 +70,8 @@ public interface IServerControl : IAsyncDisposable
     event Action<string, LeaseEvent>? LeaseChanged;
     /// <summary>요청 받음과 OFFER 보냄. 연결 진단용이며 빈도를 제한해서 낸다.</summary>
     event Action<string, DhcpActivity>? Activity;
+    /// <summary>장비(IP)가 시각을 받아 갔다. 장비마다 빈도를 제한해서 낸다.</summary>
+    event Action<string, IPAddress>? TimeServed;
     event Action<string?, SessionNotice>? Notice;
     event Action<string?, SessionError>? Error;
 

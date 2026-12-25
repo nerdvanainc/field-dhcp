@@ -81,9 +81,81 @@ internal sealed class FakeAddresses(Steps steps, FakeAdapters adapters) : IAddre
     public Task RemoveTemporaryAsync(AdapterInfo a, IPAddress address, CancellationToken c) => throw new NotSupportedException();
 }
 
+internal sealed class FakeTimeService(Steps steps) : ITimeService
+{
+    public bool Running { get; set; } = true;
+    /// <summary>멈춤 요청은 갔지만 제때 끝나지 않는다.</summary>
+    public bool StopsButTimesOut { get; set; }
+
+    public async Task<bool> IsActiveAsync(CancellationToken c)
+    {
+        await steps.DoAsync("time-query", c);
+        return Running;
+    }
+
+    public async Task StopAsync(CancellationToken c)
+    {
+        await steps.DoAsync("time-stop", c);
+        Running = false;
+        if (StopsButTimesOut) throw new TimeoutException("stop pending");
+    }
+
+    public async Task StartAsync(CancellationToken c)
+    {
+        Assert.False(c.IsCancellationRequested);
+        await steps.DoAsync("time-start", c);
+        Running = true;
+    }
+}
+
+internal sealed class FakeNtp(Steps steps) : INtpTransport
+{
+    private readonly Channel<NtpDatagram> _incoming = Channel.CreateUnbounded<NtpDatagram>();
+    public bool Disposed { get; private set; }
+    public List<(byte[] Data, IPEndPoint To)> Sent { get; } = [];
+    public int FailSends { get; set; }
+    public void Deliver(byte[] data, IPEndPoint from) => _incoming.Writer.TryWrite(new(data, from));
+    public void Break() => _incoming.Writer.TryComplete(new SocketException((int)SocketError.NetworkDown));
+
+    public IAsyncEnumerable<NtpDatagram> ReceiveAsync(CancellationToken c)
+    {
+        steps.Do("ntp-ready");
+        return _incoming.Reader.ReadAllAsync(c);
+    }
+
+    public Task SendAsync(byte[] data, IPEndPoint to, CancellationToken c)
+    {
+        if (FailSends > 0) { FailSends--; throw new SocketException((int)SocketError.HostUnreachable); }
+        lock (Sent) Sent.Add((data, to));
+        return Task.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Disposed = true;
+        steps.Do("ntp-dispose");
+        return ValueTask.CompletedTask;
+    }
+}
+
 internal sealed class FakeFirewall(Steps steps) : IFirewall
 {
     public string? Guidance { get; set; }
+    public string? TimeGuidance { get; set; }
+    public Dictionary<string, (IPAddress Server, int Prefix)> TimeScope { get; } = [];
+
+    public async Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+    {
+        lock (TimeScope) TimeScope[a.Id] = (serverAddress, prefix);
+        await steps.DoAsync("open-time", c, a.Id);
+        return TimeGuidance;
+    }
+
+    public async Task CloseTimeServerAsync(string adapterId, CancellationToken c)
+    {
+        Assert.False(c.IsCancellationRequested);
+        await steps.DoAsync("close-time", c, adapterId);
+    }
 
     public async Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c)
     {
@@ -141,7 +213,9 @@ internal sealed class FakeStore(Steps steps) : IRestoreStore
     public bool LockTaken { get; set; }
     public int Locks;
     public string FilePath => "restore.json";
-    public bool Exists => Entries.Count > 0;
+    public bool Exists => Entries.Count > 0 || TimeServiceStopped;
+    public bool TimeServiceStopped { get; set; }
+    public void SetTimeServiceStopped(bool stopped) { steps.Do("save-time"); TimeServiceStopped = stopped; }
     public IReadOnlyList<SavedAddress> Load() { steps.Do("load"); return Entries; }
 
     public void Save(SavedAddress saved)
@@ -225,6 +299,12 @@ internal sealed class Rig : IAsyncDisposable
     public FakeFirewall Firewall { get; }
     public FakeDetector Detector { get; }
     public FakeStore Store { get; }
+    public FakeTimeService TimeService { get; }
+    public Dictionary<string, FakeNtp> Ntp { get; } = [];
+    /// <summary>123번이 아직 놓이지 않은 것처럼 이 횟수만큼 여는 데 실패한다.</summary>
+    public int NtpBusy { get; set; }
+    private readonly List<(string Id, IPAddress Address)> _served = [];
+    public IReadOnlyList<(string Id, IPAddress Address)> TimeServed { get { lock (_served) return _served.ToArray(); } }
     public FakeTimeProvider Time { get; } = new();
     public List<FakeTransport> Transports { get; } = [];
     public List<FakeProbe> Probes { get; } = [];
@@ -247,6 +327,7 @@ internal sealed class Rig : IAsyncDisposable
         Firewall = new(Steps);
         Detector = new(Steps);
         Store = new(Steps);
+        TimeService = new(Steps);
         Session = new ServerManager(Dependencies());
         Watch(Session);
     }
@@ -261,7 +342,15 @@ internal sealed class Rig : IAsyncDisposable
             return t;
         },
         (_, _) => { var p = new FakeProbe(); lock (Probes) Probes.Add(p); return p; },
-        Time);
+        Time, TimeService,
+        (a, _) =>
+        {
+            Steps.Do("ntp");
+            if (NtpBusy > 0) { NtpBusy--; throw new SocketException((int)SocketError.AddressAlreadyInUse); }
+            var t = new FakeNtp(Steps);
+            lock (Transports) Ntp[a.Id] = t;
+            return t;
+        });
 
     public void Watch(IServerControl control)
     {
@@ -270,6 +359,7 @@ internal sealed class Rig : IAsyncDisposable
         control.Notice += (id, n) => { Tag(id, n); lock (_notices) _notices.Add(n); };
         control.Error += (id, e) => { Tag(id, e); lock (_errors) _errors.Add(e); };
         control.Activity += (id, a) => { Tag(id, a); lock (_activity) _activity.Add(a); };
+        control.TimeServed += (id, a) => { lock (_served) _served.Add((id, a)); };
     }
 
     public IReadOnlyList<SessionState> States { get { lock (_states) return _states.ToArray(); } }

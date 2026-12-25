@@ -56,6 +56,7 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
     public event Action<string, SessionState>? StateChanged;
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
+    public event Action<string, IPAddress>? TimeServed { add { } remove { } }
     public event Action<string?, SessionNotice>? Notice { add { } remove { } }
     public event Action<string?, SessionError>? Error { add { } remove { } }
 
@@ -147,6 +148,8 @@ internal sealed class DemoRestore : IRestoreStore
     public IReadOnlyList<SavedAddress> Load() => [];
     public void Save(SavedAddress saved) { }
     public void Delete(string adapterId) { }
+    public bool TimeServiceStopped => false;
+    public void SetTimeServiceStopped(bool stopped) { }
     public IDisposable? TryLock() => null;
 }
 

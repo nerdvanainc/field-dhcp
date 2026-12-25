@@ -75,6 +75,12 @@ public interface IRestoreStore
     void Save(SavedAddress saved);
     /// <summary>그 어댑터의 항목을 지운다. 마지막 항목이면 파일을 지운다.</summary>
     void Delete(string adapterId);
+    /// <summary>
+    /// 시간 서비스를 멈춰 둔 상태인지(설계 14장). 관리자 프로세스가 읽는 파일이라 서비스 이름은 받지 않고 참/거짓만 둔다.
+    /// </summary>
+    bool TimeServiceStopped { get; }
+    /// <summary>항목이 없고 false면 파일을 지운다.</summary>
+    void SetTimeServiceStopped(bool stopped);
     /// <summary>다른 프로세스가 서버를 돌리고 있으면 null.</summary>
     IDisposable? TryLock();
 }
@@ -85,6 +91,9 @@ public interface IFirewall
     Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c);
     /// <summary>그 어댑터의 규칙만 지운다.</summary>
     Task CloseAsync(string adapterId, CancellationToken c);
+    /// <summary>시간 서버(UDP 123)를 그 대역에서만 받게 연다. 반환값은 <see cref="OpenAsync"/>와 같다.</summary>
+    Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c);
+    Task CloseTimeServerAsync(string adapterId, CancellationToken c);
     /// <summary>강제 종료로 남은 규칙과 예전 이름의 규칙을 지운다. 동작 중인 서버가 없을 때만 부른다.</summary>
     Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c);
 }
@@ -96,6 +105,27 @@ public interface IDhcpTransport : IAsyncDisposable
     Task SendAsync(byte[] data, IPEndPoint to, CancellationToken c);
     /// <summary>이 어댑터로 들어온 BOOTP 요청의 xid. PC 자신의 것도 포함한다. 같은 망 검사에 쓴다.</summary>
     event Action<uint>? RequestSeen;
+}
+
+public sealed record NtpDatagram(byte[] Data, IPEndPoint From);
+
+/// <summary>어댑터 하나의 시간 서버 송수신.</summary>
+public interface INtpTransport : IAsyncDisposable
+{
+    /// <summary>선택한 어댑터로 들어온 것만 돌려준다. 한 번만 부른다. 소켓이 고장 나면 예외로 끝난다.</summary>
+    IAsyncEnumerable<NtpDatagram> ReceiveAsync(CancellationToken c);
+    Task SendAsync(byte[] data, IPEndPoint to, CancellationToken c);
+}
+
+/// <summary>UDP 123을 독점하는 OS의 시간 서비스(Windows의 W32Time).</summary>
+public interface ITimeService
+{
+    /// <summary>123번을 쓰고 있을 수 있는 상태인지. 멈추는 중이면 끝나기를 기다려 false다.</summary>
+    Task<bool> IsActiveAsync(CancellationToken c);
+    /// <summary>멈출 때까지 기다린다. 제때 끝나지 않으면 TimeoutException.</summary>
+    Task StopAsync(CancellationToken c);
+    /// <summary>동작할 때까지 기다린다. 이미 동작 중이면 아무것도 하지 않는다.</summary>
+    Task StartAsync(CancellationToken c);
 }
 
 /// <summary>Unknown은 확인하지 못한 것이며 "서버 없음"이 아니다.</summary>

@@ -463,6 +463,8 @@ public sealed class ServerSessionTests : IAsyncLifetime
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c) => Task.FromResult<string?>(null);
         public Task CloseAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
+        public Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c) => Task.FromResult<string?>(null);
+        public Task CloseTimeServerAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
         public async Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c)
         {
             Entered.TrySetResult();

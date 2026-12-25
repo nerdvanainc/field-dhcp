@@ -7,7 +7,7 @@ namespace SimpleDhcp.Platform;
 /// <summary>OS별 구현을 실행 시점에 고른다. Windows와 Linux를 지원한다.</summary>
 public static class PlatformServices
 {
-    private const int ServerPort = 67, ClientPort = 68;
+    private const int ServerPort = 67, ClientPort = 68, TimePort = 123;
     private static readonly TimeSpan OtherServerWait = TimeSpan.FromSeconds(3);
     // Linux의 pkexec는 암호를 입력하는 시간이 필요하다
     private static readonly TimeSpan HelperConnectTimeout = TimeSpan.FromMinutes(2);
@@ -26,7 +26,8 @@ public static class PlatformServices
         return new ServerManager(new SessionDependencies(
             CreateAdapterProvider(), CreateAddressConfigurator(runner), CreateFirewall(runner),
             CreateOtherServerDetector(runner), CreatePortOwner(), CreateRestoreStore(),
-            (adapter, address) => CreateTransport(adapter, address, listeners), CreateArpProbe, TimeProvider.System));
+            (adapter, address) => CreateTransport(adapter, address, listeners), CreateArpProbe, TimeProvider.System,
+            CreateTimeService(), CreateTimeTransport));
     }
 
     /// <summary>
@@ -80,6 +81,15 @@ public static class PlatformServices
     private static DhcpTransport CreateTransport(AdapterInfo adapter, IPAddress serverAddress, DhcpListeners listeners)
         => new(new DhcpTransportOptions(IPAddress.Any, ServerPort, serverAddress, adapter.Index,
             OperatingSystem.IsLinux() ? adapter.Id : null, OwnMacs(adapter)), listeners);
+
+    /// <summary>Windows는 W32Time. Linux에서는 어떤 서비스도 멈추지 않는다.</summary>
+    public static ITimeService CreateTimeService() => OperatingSystem.IsWindows()
+        ? new WindowsTimeService(new WindowsServiceApi("w32time"), Task.Delay)
+        : new NoTimeService();
+
+    private static NtpTransport CreateTimeTransport(AdapterInfo adapter, IPAddress serverAddress)
+        => new(new NtpTransportOptions(serverAddress, TimePort, adapter.Index,
+            OperatingSystem.IsLinux() ? adapter.Id : null));
 
     public static IOtherServerDetector CreateOtherServerDetector(ICommandRunner runner)
     {

@@ -12,7 +12,7 @@ namespace SimpleDhcp.Core.Dhcp;
 public sealed class DhcpEngine
 {
     private const int ClientPort = 68, MaxHostName = 63;
-    private const byte OptSubnetMask = 1, OptRouter = 3, OptDns = 6, OptHostName = 12, OptRequestedIp = 50,
+    private const byte OptSubnetMask = 1, OptRouter = 3, OptDns = 6, OptHostName = 12, OptTimeServer = 42, OptRequestedIp = 50,
         OptLeaseTime = 51, OptServerId = 54, OptRenewalTime = 58, OptRebindingTime = 59,
         OptBootServer = 66, OptBootFile = 67;
     private static readonly TimeSpan OfferTime = TimeSpan.FromSeconds(60);
@@ -32,6 +32,7 @@ public sealed class DhcpEngine
     /// <summary>probe에서 다른 장비가 쓰고 있던 예약. 갱신을 거절해도 옮길 곳이 없다.</summary>
     private readonly HashSet<MacAddress> _occupiedReservations = [];
     private Dictionary<MacAddress, IPAddress> _reservations;
+    private volatile bool _timeServer;
 
     /// <param name="probe">주소에 응답하는 장비의 MAC. 없으면 null. 500ms를 넘기면 끊는다.</param>
     public DhcpEngine(DhcpServerConfig config, IEnumerable<Lease> known, Func<IPAddress, CancellationToken, Task<MacAddress?>> probe, TimeProvider time)
@@ -44,6 +45,7 @@ public sealed class DhcpEngine
         _poolFirst = Ipv4.ToUInt(config.PoolFirst);
         _poolLast = Ipv4.ToUInt(config.PoolLast);
         _reservations = new(config.Reservations);
+        _timeServer = config.TimeServer;
 
         // MAC과 주소가 겹치면 늦게 만료되는 기록을 남긴다
         var addresses = new HashSet<IPAddress>();
@@ -56,6 +58,9 @@ public sealed class DhcpEngine
     {
         get { lock (_gate) return _leases.Values.ToArray(); }
     }
+
+    /// <summary>시간 서버를 열거나 잃었을 때 옵션 42를 넣고 뺀다.</summary>
+    public void SetTimeServer(bool enabled) => _timeServer = enabled;
 
     public void SetReservations(IReadOnlyDictionary<MacAddress, IPAddress> reservations)
     {
@@ -255,6 +260,7 @@ public sealed class DhcpEngine
         }
         if (_config.SendGateway) reply.Options[OptRouter] = _config.ServerAddress.GetAddressBytes();
         if (_config.DnsServers.Count > 0) reply.Options[OptDns] = _config.DnsServers.SelectMany(d => d.GetAddressBytes()).ToArray();
+        if (_timeServer) reply.Options[OptTimeServer] = _config.ServerAddress.GetAddressBytes();
         if (_config.BootFile is { } bootFile)
         {
             reply.SiAddr = _config.ServerAddress;

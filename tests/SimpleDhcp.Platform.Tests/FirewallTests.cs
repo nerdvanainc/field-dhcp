@@ -55,8 +55,8 @@ public sealed class FirewallTests : IDisposable
         Assert.Equal(
             [
                 "SimpleDhcp-DHCP-Server", "SimpleDhcp-DHCP-Probe",
-                $"SimpleDhcp-DHCP-Server-{Sample.WinId}", $"SimpleDhcp-DHCP-Probe-{Sample.WinId}",
-                $"SimpleDhcp-DHCP-Server-{other}", $"SimpleDhcp-DHCP-Probe-{other}",
+                $"SimpleDhcp-DHCP-Server-{Sample.WinId}", $"SimpleDhcp-DHCP-Probe-{Sample.WinId}", $"SimpleDhcp-NTP-Server-{Sample.WinId}",
+                $"SimpleDhcp-DHCP-Server-{other}", $"SimpleDhcp-DHCP-Probe-{other}", $"SimpleDhcp-NTP-Server-{other}",
             ], Deleted(_runner));
         Assert.DoesNotContain(_runner.Calls, c => c.Contains('*'));
     }
@@ -66,6 +66,35 @@ public sealed class FirewallTests : IDisposable
     {
         _runner.Respond = (_, args) => args[2] == "delete" ? new CommandResult(1, "", "") : new CommandResult(0, "", "");
         await Assert.ThrowsAsync<CommandFailedException>(() => new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(Sample.WinId, default));
+    }
+
+    [Fact]
+    public async Task 시간_서버_규칙은_어댑터별이고_원격을_대역으로_한정한다()
+    {
+        var firewall = new WindowsFirewall(_runner, Netsh, Exe);
+        Assert.Null(await firewall.OpenTimeServerAsync(Sample.Adapter(), IPAddress.Parse("192.168.101.7"), 24, default));
+        Assert.Equal(
+            [
+                $"{Netsh} advfirewall firewall delete rule name=SimpleDhcp-NTP-Server-{Sample.WinId}",
+                $"{Netsh} advfirewall firewall add rule name=SimpleDhcp-NTP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=123 "
+                    + $"localip=192.168.101.7 remoteip=192.168.101.0/24 program={Exe} profile=any enable=yes",
+            ], _runner.Calls);
+        _runner.Calls.Clear();
+        await firewall.CloseTimeServerAsync(Sample.WinId, default);
+        Assert.Equal([$"SimpleDhcp-NTP-Server-{Sample.WinId}"], Deleted(_runner));
+    }
+
+    [Fact]
+    public async Task Linux는_시간_서버_허용_명령을_안내한다()
+    {
+        var conf = _dir.File("ufw.conf");
+        File.WriteAllText(conf, "ENABLED=yes");
+        _runner.Respond = (_, _) => new CommandResult(0, "", "");
+        var firewall = new LinuxFirewall(_runner, conf, "/usr/bin/systemctl");
+        var notice = await firewall.OpenTimeServerAsync(Sample.Adapter("eth0"), Sample.Server, 24, default);
+        Assert.Equal("sudo ufw allow in on eth0 from 192.168.100.0/24 to any port 123 proto udp\nsudo firewall-cmd --add-port=123/udp", notice);
+        await firewall.CloseTimeServerAsync("eth0", default);
+        Assert.All(_runner.Calls, c => Assert.Equal("/usr/bin/systemctl is-active --quiet firewalld", c));
     }
 
     [Theory]
