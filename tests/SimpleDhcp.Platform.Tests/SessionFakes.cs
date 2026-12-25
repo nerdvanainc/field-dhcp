@@ -204,6 +204,7 @@ internal sealed class FakeTftp(Steps steps) : ITftpListener
 
 internal sealed class FakeFirewall(Steps steps) : IFirewall
 {
+    public bool AddsRules { get; set; } = true;
     public string? TftpGuidance { get; set; }
     public Dictionary<string, (IPAddress Server, int Prefix)> TftpScope { get; } = [];
 
@@ -293,7 +294,18 @@ internal sealed class FakeStore(Steps steps) : IRestoreStore
     public bool LockTaken { get; set; }
     public int Locks;
     public string FilePath => "restore.json";
-    public bool Exists => Entries.Count > 0 || TimeServiceStopped;
+    public bool Exists => Entries.Count > 0 || TimeServiceStopped || FirewallAdapters.Count > 0;
+    private readonly List<string> _firewall = [];
+    public IReadOnlyList<string> FirewallAdapters { get { lock (_firewall) return _firewall.ToArray(); } }
+    public void SetFirewallAdapter(string adapterId, bool opened)
+    {
+        steps.Do(opened ? "fw-record" : "fw-forget");
+        lock (_firewall)
+        {
+            _firewall.Remove(adapterId);
+            if (opened) _firewall.Add(adapterId);
+        }
+    }
     public bool TimeServiceStopped { get; set; }
     public void SetTimeServiceStopped(bool stopped) { steps.Do("save-time"); TimeServiceStopped = stopped; }
     public IReadOnlyList<SavedAddress> Load() { steps.Do("load"); return Entries; }
@@ -382,6 +394,10 @@ internal sealed class FakeNetwork
     public bool Hang { get; set; }
     public Exception? Fail { get; set; }
     public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>있으면 시험이 풀 때까지 답을 미룬다.</summary>
+    public TaskCompletionSource? Gate { get; set; }
+    /// <summary>이 주소만 답하지 않고 취소될 때까지 기다린다.</summary>
+    public HashSet<string> Silent { get; } = [];
     /// <summary>다른 장비가 이미 쓰는 주소.</summary>
     public HashSet<string> InUse { get; } = [];
     /// <summary>추가한 뒤의 확인에서야 드러나는 주소.</summary>
@@ -399,6 +415,8 @@ internal sealed class FakeNetwork
         {
             lock (network.Probed) network.Probed.Add((source, address));
             if (network.Fail is { } e) throw e;
+            if (network.Gate is { } gate) await gate.Task.WaitAsync(cancel);
+            if (network.Silent.Contains(address.ToString())) await Task.Delay(Timeout.Infinite, cancel);
             if (network.Hang)
             {
                 network.Hanging.TrySetResult();
@@ -456,6 +474,7 @@ internal sealed class Rig : IAsyncDisposable
     public Exception? ListenFails { get; set; }
     public FakeNetwork Network { get; } = new();
     public List<PcSubnet> PcSubnets { get; } = [];
+    public bool PcSubnetsFail { get; set; }
     private readonly List<(string Id, StaticDevice Device)> _found = [];
     public IReadOnlyList<(string Id, StaticDevice Device)> Found { get { lock (_found) return _found.ToArray(); } }
     private readonly List<FindProgress> _progress = [];
@@ -502,7 +521,7 @@ internal sealed class Rig : IAsyncDisposable
         (_, source) => new FakeNetwork.Probe(Network, source),
         (_, address, _) => Task.FromResult(Network.Check(address.ToString())))
     {
-        PcSubnets = () => [.. PcSubnets],
+        PcSubnets = () => PcSubnetsFail ? throw new System.Net.NetworkInformation.NetworkInformationException() : [.. PcSubnets],
         CreateTftpListener = (a, _) =>
         {
             Steps.Do("tftp");

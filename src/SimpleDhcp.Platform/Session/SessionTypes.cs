@@ -55,7 +55,7 @@ public static class ErrorCodes
 public static class NoticeCodes
 {
     public const string RestoredLeftover = "restored-leftover", Restored = "restored",
-        NothingToRestore = "nothing-to-restore", Unverified = "unverified",
+        NothingToRestore = "nothing-to-restore", RestoredFirewall = "restored-firewall", Unverified = "unverified",
         AddressAlreadyPresent = "address-already-present", FirewallManual = "firewall-manual",
         LinkDown = "link-down", LinkUp = "link-up", AddressReapplied = "address-reapplied",
         AddressReapplyFailed = "address-reapply-failed", AddressMissing = "address-missing",
@@ -63,7 +63,7 @@ public static class NoticeCodes
         SendFailed = "send-failed", PacketFailed = "packet-failed",
         TimeServiceStopped = "time-service-stopped", TimeServiceRestarted = "time-service-restarted",
         FindSkippedOverlap = "find-skipped-overlap", FindSkippedFailed = "find-skipped-failed",
-        StaticAddressAdded = "static-address-added", StaticDeviceLimit = "static-device-limit",
+        FindAnswersAll = "find-answers-all", StaticAddressAdded = "static-address-added", StaticDeviceLimit = "static-device-limit",
         // 아래는 화면 쪽 클라이언트가 낸다
         ElevationCancelled = "elevation-cancelled", RestorePending = "restore-pending";
 }
@@ -80,7 +80,10 @@ public sealed record FindProgress(int Index, int Total, string? Subnet, bool Fin
 /// <summary>고정 IP 장비 찾기. 듣기는 서버가 Running인 동안 저절로 한다.</summary>
 public interface IStaticDiscovery
 {
-    /// <summary>같은 (어댑터, MAC, IP)는 서버가 도는 동안 한 번만 낸다.</summary>
+    /// <summary>
+    /// 듣기는 같은 (어댑터, MAC, IP)를 서버가 도는 동안 한 번만 낸다.
+    /// 사용자가 시작한 훑기에서 응답한 장비는 이미 낸 것도 다시 낸다(한 번의 훑기에서 한 번).
+    /// </summary>
     event Action<string, StaticDevice>? StaticDeviceFound;
     event Action<string, FindProgress>? FindProgressChanged;
 

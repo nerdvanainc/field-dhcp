@@ -54,7 +54,10 @@ public sealed record ArpPacket(ushort Operation, MacAddress SenderMac, IPAddress
            && address.GetAddressBytes()[0] is not (0 or 127 or >= 224);
 
     /// <summary>주소 충돌 확인용 브로드캐스트 요청(보낸 IP 0.0.0.0).</summary>
-    public static byte[] BuildProbe(MacAddress source, IPAddress target)
+    public static byte[] BuildProbe(MacAddress source, IPAddress target) => BuildRequest(source, IPAddress.Any, target);
+
+    /// <summary>브로드캐스트 ARP 요청.</summary>
+    public static byte[] BuildRequest(MacAddress source, IPAddress sender, IPAddress target)
     {
         var frame = new byte[60];
         frame.AsSpan(0, 6).Fill(0xFF);
@@ -62,6 +65,7 @@ public sealed record ArpPacket(ushort Operation, MacAddress SenderMac, IPAddress
         BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(12), EtherArp);
         ReadOnlySpan<byte> fixedPart = [0, 1, 8, 0, 6, 4, 0, (byte)Request];
         fixedPart.CopyTo(frame.AsSpan(Header));
+        sender.GetAddressBytes().CopyTo(frame, Header + 14);
         target.GetAddressBytes().CopyTo(frame, Header + 24);
         return frame;
     }

@@ -1,58 +1,55 @@
-using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
 using SimpleDhcp.Core;
+using SimpleDhcp.Core.Arp;
 
 namespace SimpleDhcp.Platform;
 
-/// <summary>UDP 1바이트를 보내 커널이 ARP를 하게 만들고 이웃 표(/proc/net/arp)에서 읽는다.</summary>
-internal sealed class LinuxArpProbe(
-    Func<string> readTable, Action<IPAddress> send, string device, TimeSpan wait, TimeSpan interval) : IArpProbe
+/// <summary>
+/// ARP를 직접 보내고 그 응답만 믿는다. 커널의 이웃 표에는 바뀌기 전 장비의 MAC이 남아 있을 수 있다.
+/// </summary>
+internal sealed class LinuxArpProbe(Func<IPacketSocket> open, MacAddress own, IPAddress source, TimeSpan wait) : IArpProbe
 {
-    private const int CompleteFlag = 0x2; // ATF_COM
-    private const int DiscardPort = 9;
+    private const int Attempts = 2, PollMs = 50;
 
-    public async Task<MacAddress?> ProbeAsync(IPAddress address, CancellationToken cancel)
+    public Task<MacAddress?> ProbeAsync(IPAddress address, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        var start = TimeProvider.System.GetTimestamp();
-        try
+        // 훑기는 한꺼번에 많이 묻고 수신이 막히므로 스레드 풀을 쓰지 않는다
+        return Task.Factory.StartNew(() =>
         {
-            send(address);
-            while (true)
+            try
             {
-                if (Find(readTable(), address) is { } mac) return mac;
-                if (TimeProvider.System.GetElapsedTime(start) >= wait) return null;
-                await Task.Delay(interval, cancel).ConfigureAwait(false);
+                using var socket = open();
+                return Ask(socket, ArpPacket.BuildRequest(own, source, address), address, own, Attempts, wait / Attempts, cancel);
+            }
+            catch (IOException e)
+            {
+                System.Diagnostics.Trace.TraceWarning("ARP lookup failed: {0}", e.Message);
+                return null;
+            }
+        }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    /// <summary>요청을 보내고 대상 IP를 보낸 IP로 하는 다른 장비의 ARP를 기다린다. 없으면 다시 보낸다.</summary>
+    internal static MacAddress? Ask(IPacketSocket socket, byte[] request, IPAddress target, MacAddress own,
+        int attempts, TimeSpan each, CancellationToken cancel)
+    {
+        var buffer = new byte[2048];
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            socket.Send(request);
+            var start = TimeProvider.System.GetTimestamp();
+            while (TimeProvider.System.GetElapsedTime(start) < each)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var length = socket.Receive(buffer, PollMs);
+                if (length > 0 && ArpPacket.TryParse(buffer.AsSpan(0, length), out var packet)
+                    && packet!.SenderIp.Equals(target) && packet.SenderMac != own && packet.SenderMac.IsUnicastDevice)
+                    return packet.SenderMac;
             }
         }
-        catch (Exception e) when (e is SocketException or IOException or UnauthorizedAccessException)
-        {
-            System.Diagnostics.Trace.TraceWarning("ARP lookup failed: {0}", e.Message);
-            return null;
-        }
-    }
-
-    /// <summary>열은 IP, HW type, Flags, MAC, Mask, Device.</summary>
-    private MacAddress? Find(string table, IPAddress address)
-    {
-        var wanted = address.ToString();
-        foreach (var line in table.Split('\n'))
-        {
-            var f = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (f.Length < 6 || f[0] != wanted || f[5] != device || !f[2].StartsWith("0x", StringComparison.Ordinal)) continue;
-            if (int.TryParse(f[2].AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var flags)
-                && (flags & CompleteFlag) != 0 && MacAddress.TryParse(f[3], out var mac) && mac.IsUnicastDevice)
-                return mac;
-        }
         return null;
-    }
-
-    public static void SendDatagram(IPAddress address, IPAddress source, string device)
-    {
-        using var socket = UdpSockets.Create(device);
-        socket.Bind(new IPEndPoint(source, 0));
-        socket.SendTo(new byte[1], new IPEndPoint(address, DiscardPort));
     }
 
     public void Dispose() { }

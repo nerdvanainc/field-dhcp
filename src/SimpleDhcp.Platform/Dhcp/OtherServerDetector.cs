@@ -67,6 +67,10 @@ internal sealed class OtherServerDetector(Func<AdapterInfo, IProbeSocket> open, 
         {
             return Unknown($"Socket error: {e.SocketErrorCode}");
         }
+        catch (IOException e)
+        {
+            return Unknown(e.Message);
+        }
     }
 
     private static async Task ResendAsync(IProbeSocket socket, byte[] packet, TimeSpan after, CancellationToken cancel)
@@ -82,6 +86,37 @@ internal sealed class OtherServerDetector(Func<AdapterInfo, IProbeSocket> open, 
     }
 
     internal static OtherServerResult Unknown(string reason) => new(OtherServerStatus.Unknown, null, reason);
+}
+
+/// <summary>
+/// Linux는 패킷 소켓으로 주고받는다. 주소가 없는 어댑터에서는 rp_filter가 OFFER를 버려 UDP 소켓이 받지 못한다.
+/// 보낼 때도 출발지를 0.0.0.0으로 해야 한다. UDP 소켓은 다른 어댑터의 주소를 붙여, 같은 망의 우리 서버가 버린다.
+/// </summary>
+internal sealed class LinuxProbeSocket(IPacketSocket socket, MacAddress mac, int interfaceIndex) : IProbeSocket
+{
+    private const int PollMs = 100;
+
+    public Task SendAsync(byte[] data, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        socket.Send(UdpFrame.BuildRequest(mac, data));
+        return Task.CompletedTask;
+    }
+
+    public Task<ProbeDatagram> ReceiveAsync(CancellationToken cancel)
+        => Task.Factory.StartNew(() =>
+        {
+            var buffer = new byte[4096];
+            while (true)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var length = socket.Receive(buffer, PollMs);
+                if (length > 0 && UdpFrame.TryParseReply(buffer.AsSpan(0, length), out var from, out var payload))
+                    return new ProbeDatagram(payload.ToArray(), from, interfaceIndex);
+            }
+        }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    public void Dispose() => socket.Dispose();
 }
 
 /// <summary>68번 포트를 쓰는 실제 소켓. Windows의 DHCP 클라이언트 서비스와 함께 열 수 있게 주소를 공유한다.</summary>
@@ -173,18 +208,5 @@ internal sealed class WindowsOtherServerDetector(IOtherServerDetector inner, ICo
                 System.Diagnostics.Trace.TraceWarning("Cannot remove the probe firewall rule: {0}", e.Message);
             }
         }
-    }
-}
-
-/// <summary>firewalld는 응답을 막을 수 있어 "없음"을 확신할 수 없다.</summary>
-internal sealed class LinuxOtherServerDetector(IOtherServerDetector inner, ICommandRunner runner, string? systemctl)
-    : IOtherServerDetector
-{
-    public async Task<OtherServerResult> FindAsync(AdapterInfo a, uint xid, CancellationToken c)
-    {
-        var result = await inner.FindAsync(a, xid, c).ConfigureAwait(false);
-        if (result.Status != OtherServerStatus.NotFound) return result;
-        return await LinuxFirewall.IsFirewalldActiveAsync(runner, systemctl, c).ConfigureAwait(false)
-            ? OtherServerDetector.Unknown("firewalld is active and may block replies") : result;
     }
 }

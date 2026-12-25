@@ -111,11 +111,18 @@ public class DhcpEngineTests
     }
 
     [Fact]
-    public async Task 유효한_임대의_주소는_probe_없이_제안한다()
+    public async Task 임대만_있는_주소는_확인하고_제안한다()
     {
         var e = Engine(null, Known(1, "192.0.2.103", 30));
         Assert.Equal(Ip("192.0.2.103"), await Offer(e, 1));
-        Assert.Empty(_probed);
+        Assert.Equal([Ip("192.0.2.103")], _probed);
+    }
+
+    [Fact]
+    public async Task 임대가_남은_주소를_다른_장비가_쓰면_다른_주소를_제안한다()
+    {
+        _inUse[Ip("192.0.2.103")] = Mac(50);
+        Assert.Equal(Ip("192.0.2.100"), await Offer(Engine(null, Known(1, "192.0.2.103", 30)), 1));
     }
 
     [Fact]
@@ -294,12 +301,76 @@ public class DhcpEngineTests
     [Theory]
     [InlineData("192.0.2.105")]
     [InlineData("192.0.2.110")]
-    public async Task 재부팅_확인은_줄_수_있는_주소면_ACK(string address)
+    public async Task 재부팅_확인은_줄_수_있고_쓰는_장비가_없으면_ACK(string address)
     {
         var o = await Reboot(Engine(), 1, address);
+        Assert.Equal([Ip(address)], _probed);
         Assert.Equal(Ack, o.Reply?.Type);
         Assert.Equal(Ip(address), o.Reply!.YiAddr);
         Assert.Equal(LeaseEventKind.Granted, o.Event?.Kind);
+    }
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(-480)]
+    public async Task 재부팅_확인에서_다른_장비가_쓰는_주소면_NAK하고_임대를_지운다(int expiresInMinutes)
+    {
+        _inUse[Ip("192.0.2.100")] = Mac(50);
+        var e = Engine(null, Known(1, "192.0.2.100", expiresInMinutes));
+        AssertNak(await Reboot(e, 1, "192.0.2.100"));
+        Assert.Empty(e.Leases);
+        Assert.Equal(Ip("192.0.2.101"), await Offer(e, 1, "192.0.2.100"));
+    }
+
+    [Fact]
+    public async Task 재부팅_확인에서_같은_장비가_답하면_ACK()
+    {
+        _inUse[Ip("192.0.2.100")] = Mac(1);
+        Assert.Equal(Ack, (await Reboot(Engine(), 1, "192.0.2.100")).Reply?.Type);
+    }
+
+    [Fact]
+    public async Task 제안이_만료된_뒤의_REQUEST는_확인한다()
+    {
+        var e = Engine();
+        var ip = await Offer(e, 1);
+        _time.Advance(TimeSpan.FromSeconds(61));
+        _inUse[ip] = Mac(50);
+        AssertNak(await Select(e, 1, ip));
+    }
+
+    [Fact]
+    public async Task 유효한_제안의_REQUEST와_갱신은_확인하지_않는다()
+    {
+        var e = Engine();
+        var ip = await Offer(e, 1);
+        _probed.Clear();
+        _inUse[ip] = Mac(50);
+        Assert.Equal(Ack, (await Select(e, 1, ip)).Reply?.Type);
+        Assert.Equal(Ack, (await Send(e, Message(Request, Mac(1), ciaddr: ip.ToString()))).Reply?.Type);
+        Assert.Empty(_probed);
+    }
+
+    [Fact]
+    public async Task 예약_주소를_다른_장비가_쓰면_NAK는_한_번이다()
+    {
+        _inUse[Ip("192.0.2.5")] = Mac(50);
+        var e = Engine(Config(reservations: new() { [Mac(1)] = Ip("192.0.2.5") }));
+        AssertNak(await Reboot(e, 1, "192.0.2.5"));
+        // 다른 주소를 계속 쓸 수 있어야 한다
+        Assert.Equal(Ack, (await Reboot(e, 1, "192.0.2.100")).Reply?.Type);
+    }
+
+    [Fact]
+    public async Task REQUEST를_확인하는_동안_잠금을_쥐지_않고_조건을_다시_본다()
+    {
+        var pending = new TaskCompletionSource<MacAddress?>();
+        var e = new DhcpEngine(Config(), [], (_, _) => pending.Task, _time);
+        var task = Reboot(e, 1, "192.0.2.100");
+        await Task.Run(() => e.SetReservations(new Dictionary<MacAddress, IPAddress> { [Mac(2)] = Ip("192.0.2.100") }))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        pending.SetResult(null);
+        AssertNak(await task);
     }
 
     [Theory]
@@ -385,6 +456,56 @@ public class DhcpEngineTests
         var ip = await Grant(e, 1);
         AssertNothing(await Send(e, Message(Decline, Mac(2), ip.ToString(), Server)));
         Assert.Single(e.Leases);
+    }
+
+    [Fact]
+    public async Task 가진_적_없는_주소의_DECLINE은_무시한다()
+    {
+        var e = Engine();
+        for (var i = 100; i <= 110; i++)
+            AssertNothing(await Send(e, Message(Decline, Mac(7), $"192.0.2.{i}", Server)));
+        Assert.Equal(Ip("192.0.2.100"), await Offer(e, 1));
+    }
+
+    [Fact]
+    public async Task 제안이_만료되어_지워진_뒤의_DECLINE도_받는다()
+    {
+        var e = Engine();
+        var ip = await Offer(e, 1);
+        _time.Advance(TimeSpan.FromSeconds(61));
+        await Offer(e, 2, "192.0.2.109");
+        var o = await Send(e, Message(Decline, Mac(1), ip.ToString(), Server));
+        Assert.Equal(LeaseEventKind.Declined, o.Event?.Kind);
+    }
+
+    [Fact]
+    public async Task 만료된_제안과_거절_기록은_지운다()
+    {
+        var e = Engine();
+        await Send(e, Message(Decline, Mac(1), (await Grant(e, 1)).ToString(), Server));
+        for (var round = 0; round < 20; round++)
+        {
+            for (var i = 0; i < 5; i++) await Offer(e, 1000 + round * 10 + i);
+            _time.Advance(TimeSpan.FromSeconds(61));
+        }
+        await Offer(e, 2);
+        Assert.Equal(1, Count(e, "_offers"));
+        Assert.Equal(0, Count(e, "_declined"));
+    }
+
+    private static int Count(DhcpEngine e, string field)
+        => ((System.Collections.ICollection)typeof(DhcpEngine)
+            .GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(e)!).Count;
+
+    [Fact]
+    public async Task 만료_시각이_임대_시간보다_먼_기록은_줄인다()
+    {
+        var known = Enumerable.Range(0, 11).Select(i => Known(500 + i, $"192.0.2.{100 + i}", 60 * 24 * 365)).ToArray();
+        var e = Engine(null, known);
+        Assert.All(e.Leases, l => Assert.Equal(_time.GetUtcNow().AddHours(1), l.ExpiresAt));
+        _time.Advance(TimeSpan.FromMinutes(61));
+        await Offer(e, 1);
     }
 
     [Fact]

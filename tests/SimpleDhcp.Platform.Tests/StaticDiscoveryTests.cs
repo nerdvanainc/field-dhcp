@@ -262,6 +262,130 @@ public sealed class StaticFindTests : IAsyncLifetime
         Assert.Equal(["192.168.101.0/24", "LAN B"], Assert.Single(_rig.NoticeList, n => n.Code == NoticeCodes.FindSkippedOverlap).Args);
     }
 
+    private string[] FoundAddresses => _rig.Found.Select(f => f.Device.Address.ToString()).ToArray();
+
+    [Fact]
+    public async Task 훑기에서_응답한_장비는_이미_알렸어도_훑을_때마다_다시_알린다()
+    {
+        await Start();
+        await _rig.Until(() => _rig.Listeners.ContainsKey(Id));
+        var listener = _rig.Listeners[Id];
+        _rig.Network.Hosts["10.0.0.7"] = Arp.Fixed;
+        listener.Deliver(Arp.Frame(Arp.Fixed, "10.0.0.7"));
+        await _rig.Until(() => _rig.Found.Count == 1);
+
+        Assert.True(await Find("10.0.0.0/24", "10.0.0.0/24"));
+        Assert.Equal(2, _rig.Found.Count); // 한 번의 훑기에서는 한 번
+        Assert.True(await Find("10.0.0.0/24"));
+        Assert.Equal(3, _rig.Found.Count);
+
+        // 듣기는 한 번만 알린다
+        listener.Deliver(Arp.Frame(Arp.Fixed, "10.0.0.7"));
+        listener.Deliver(Arp.Frame(Arp.Fixed, "10.0.0.8"));
+        await _rig.Until(() => _rig.Found.Count == 4);
+        Assert.Equal("10.0.0.8", FoundAddresses[^1]);
+    }
+
+    [Fact]
+    public async Task 다시_알리는_것은_상한을_쓰지_않는다()
+    {
+        await Start();
+        await _rig.Until(() => _rig.Listeners.ContainsKey(Id));
+        for (var i = 0; i < 256; i++)
+            _rig.Listeners[Id].Deliver(Arp.Frame(new MacAddress(0x020000010000UL + (ulong)i),
+                i == 0 ? "10.1.0.1" : $"10.5.{i / 250}.{i % 250 + 1}"));
+        await _rig.Until(() => _rig.Found.Count == 256);
+        _rig.Network.Hosts["10.1.0.1"] = new MacAddress(0x020000010000UL);
+        _rig.Network.Hosts["10.1.0.200"] = Arp.Fixed; // 새 장비는 상한에 걸린다
+
+        Assert.True(await Find("10.1.0.0/24"));
+
+        Assert.Equal(257, _rig.Found.Count);
+        Assert.Equal("10.1.0.1", FoundAddresses[^1]);
+        Assert.Single(_rig.NoticeList, n => n.Code == NoticeCodes.StaticDeviceLimit);
+    }
+
+    [Theory]
+    [InlineData(7, false)]
+    [InlineData(8, true)]
+    [InlineData(254, true)]
+    public async Task 여러_주소에_답하는_장비는_8개부터_알리지_않고_대역에_한_번_알린다(int count, bool hidden)
+    {
+        await Start();
+        for (var i = 1; i <= count; i++) _rig.Network.Hosts[$"10.0.0.{i}"] = Rig.Device;
+        if (count < 254) _rig.Network.Hosts["10.0.0.100"] = Arp.Fixed;
+        _rig.Network.Hosts["10.0.1.9"] = Arp.Fixed;
+
+        Assert.True(await Find("10.0.0.0/24", "10.0.1.0/24"));
+
+        Assert.Equal(hidden ? 0 : count, _rig.Found.Count(f => f.Device.Mac == Rig.Device));
+        Assert.Contains("10.0.1.9", FoundAddresses);
+        if (count < 254) Assert.Contains("10.0.0.100", FoundAddresses);
+        var notices = _rig.NoticeList.Where(n => n.Code == NoticeCodes.FindAnswersAll).ToList();
+        if (hidden) Assert.Equal(["10.0.0.0/24", Rig.Device.ToString()], Assert.Single(notices).Args);
+        else Assert.Empty(notices);
+    }
+
+    [Fact]
+    public async Task 훑는_동안_들은_그_대역의_응답은_모아서_함께_가려낸다()
+    {
+        await Start();
+        await _rig.Until(() => _rig.Listeners.ContainsKey(Id));
+        var listener = _rig.Listeners[Id];
+        for (var i = 1; i < 255; i++) _rig.Network.Hosts[$"10.0.0.{i}"] = Rig.Device;
+        _rig.Network.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var find = Find("10.0.0.0/24");
+        await _rig.Until(() => _rig.Network.Count > 0);
+
+        for (var i = 1; i <= 20; i++) listener.Deliver(Arp.Frame(Rig.Device, $"10.0.0.{i}"));
+        listener.Deliver(Arp.Frame(Arp.Fixed, "192.0.2.10")); // 다른 대역은 바로 알린다
+        await _rig.Until(() => _rig.Found.Count == 1);
+        _rig.Network.Gate.SetResult();
+        Assert.True(await find);
+
+        // 뒤늦게 온 것도 알리지 않는다
+        listener.Deliver(Arp.Frame(Rig.Device, "10.0.0.5"));
+        listener.Deliver(Arp.Frame(Arp.Fixed, "192.0.2.11"));
+        await _rig.Until(() => _rig.Found.Count == 2);
+        Assert.Equal(["192.0.2.10", "192.0.2.11"], FoundAddresses);
+    }
+
+    [Fact]
+    public async Task 훑기를_취소하면_그때까지_모인_것을_알린다()
+    {
+        await Start();
+        _rig.Network.Hosts["10.0.0.7"] = Arp.Fixed;
+        _rig.Network.Silent.Add("10.0.0.200");
+        var find = Find("10.0.0.0/24");
+        await _rig.Until(() => _rig.Network.Count == 253);
+        await Task.Delay(100);
+        Assert.Empty(_rig.Found); // 대역을 다 훑기 전에는 알리지 않는다
+        await Manager.CancelFindAsync(Id);
+        Assert.False(await find);
+        Assert.Equal(["10.0.0.7"], FoundAddresses);
+        await AssertClean();
+    }
+
+    [Fact]
+    public async Task PC의_대역을_읽지_못하면_임시_IP가_필요한_훑기는_건너뛰고_연결은_거부한다()
+    {
+        _rig.Adapters.Set(Sample.Adapter(), OtherAdapter("10.0.0.5"));
+        await Start();
+        _rig.PcSubnetsFail = true;
+
+        Assert.True(await Find("10.0.0.0/24", "192.168.100.0/24"));
+
+        Assert.Empty(Addresses.Added);
+        var skipped = Assert.Single(_rig.NoticeList, n => n.Code == NoticeCodes.FindSkippedFailed);
+        Assert.Equal("10.0.0.0/24", skipped.Args[0]);
+        // 서버의 대역은 임시 IP가 없어도 훑는다
+        Assert.NotEmpty(_rig.Network.Probed);
+        Assert.True(await Connect("192.168.100.7"));
+        Assert.False(await Connect("10.0.0.7"));
+        Assert.Equal(ErrorCodes.ConnectFailed, OnlyError.Code);
+        Assert.Empty(Addresses.Added);
+    }
+
     [Theory]
     [InlineData("conflict")]
     [InlineData("in-use-before")]

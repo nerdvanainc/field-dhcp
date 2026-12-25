@@ -105,8 +105,11 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
 
         if (deps.Restore.Exists)
         {
-            var entries = Load();
-            if (sweep) await SweepAsync(entries).ConfigureAwait(false);
+            var (entries, records) = Load();
+            // 동작 중인 어댑터의 기록은 남은 것이 아니다
+            var stale = alone ? records : records.Where(id => id == session.AdapterId).ToList();
+            if (sweep) await SweepAsync(entries, stale).ConfigureAwait(false);
+            else if (stale.Count > 0) await CleanLeftoverAsync(stale, stale).ConfigureAwait(false);
             // 앞의 실행이 멈춰 둔 시간 서비스. 시간 서버를 끈 채 시작해도 되돌리며, 실패해도 DHCP는 시작한다
             await TimeHold.RecoverAsync().ConfigureAwait(false);
             SessionError? mine = null;
@@ -126,7 +129,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
             }
             if (mine is not null) throw new StartFailure(mine.Code, [.. mine.Args]) { Faulted = true };
         }
-        else if (sweep) await SweepAsync([]).ConfigureAwait(false);
+        else if (sweep) await SweepAsync([], []).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
 
         Claim(session);
@@ -165,11 +168,11 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
         }
     }
 
-    private IReadOnlyList<SavedAddress> Load()
+    private (IReadOnlyList<SavedAddress> Entries, IReadOnlyList<string> Firewall) Load()
     {
         try
         {
-            return deps.Restore.Load();
+            return (deps.Restore.Load(), deps.Restore.FirewallAdapters);
         }
         catch (Exception e)
         {
@@ -231,13 +234,20 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     }
 
     /// <summary>강제 종료로 남은 규칙 정리. 실패해도 시작은 한다(규칙은 추가하기 전에 다시 지운다).</summary>
-    private async Task SweepAsync(IReadOnlyList<SavedAddress> entries)
+    private Task SweepAsync(IReadOnlyList<SavedAddress> entries, IReadOnlyList<string> records)
     {
         // 차례를 쥔 채 부르므로 겹치지 않는다
         _swept = true;
+        return CleanLeftoverAsync(RuleOwners(entries).Concat(records), records);
+    }
+
+    /// <summary>지운 것이 확인되면 기록을 뺀다. 실패하면 남겨 다음에 다시 한다.</summary>
+    private async Task CleanLeftoverAsync(IEnumerable<string> owners, IReadOnlyList<string> records)
+    {
         try
         {
-            await deps.Firewall.CleanAsync(RuleOwners(entries).Distinct().ToList(), CancellationToken.None).ConfigureAwait(false);
+            await deps.Firewall.CleanAsync(owners.Distinct().ToList(), CancellationToken.None).ConfigureAwait(false);
+            foreach (var id in records) deps.Restore.SetFirewallAdapter(id, false);
         }
         catch (Exception e)
         {
@@ -356,6 +366,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     {
         var clean = true;
         IReadOnlyList<SavedAddress> entries = [];
+        IReadOnlyList<string> records = [];
         var failed = new HashSet<string>();
         var readable = true;
         try
@@ -363,10 +374,10 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
             var timeStopped = false;
             if (deps.Restore.Exists)
             {
-                entries = Load();
+                (entries, records) = Load();
                 timeStopped = deps.Restore.TimeServiceStopped;
             }
-            if (entries.Count == 0 && !timeStopped) Raise(null, new SessionNotice(NoticeCodes.NothingToRestore, []));
+            if (entries.Count == 0 && !timeStopped && records.Count == 0) Raise(null, new SessionNotice(NoticeCodes.NothingToRestore, []));
         }
         catch (StartFailure e)
         {
@@ -390,7 +401,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
         lock (_gate) faulted = _states.Where(p => p.Value == SessionState.Faulted).Select(p => p.Key).ToArray();
         try
         {
-            var owners = RuleOwners(entries).Concat(faulted).Distinct().ToList();
+            var owners = RuleOwners(entries).Concat(records).Concat(faulted).Distinct().ToList();
             await deps.Firewall.CleanAsync(owners, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception e)
@@ -398,6 +409,19 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
             Raise(null, new SessionError(ErrorCodes.FirewallCloseFailed, [ErrorText.Reason(e)]));
             return false;
         }
+        try
+        {
+            foreach (var id in records) deps.Restore.SetFirewallAdapter(id, false);
+        }
+        catch (Exception e)
+        {
+            Raise(null, new SessionError(ErrorCodes.RestoreFileDeleteFailed, [ErrorText.Reason(e)]));
+            return false;
+        }
+        // 주소 항목이 없던 어댑터는 여기서 알린다
+        var ruleOnly = records.Where(id => entries.All(e => e.AdapterId != id)).ToList();
+        if (ruleOnly.Count > 0) Raise(null, new SessionNotice(NoticeCodes.RestoredFirewall, []));
+        foreach (var id in ruleOnly) Resolved(id);
         // 항목이 남지 않은 어댑터는 더 되돌릴 것이 없다
         if (readable && timeRestored)
             foreach (var id in faulted.Where(id => !failed.Contains(id))) Report(id, SessionState.Stopped);

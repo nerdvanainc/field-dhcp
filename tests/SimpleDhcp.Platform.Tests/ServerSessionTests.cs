@@ -31,12 +31,12 @@ public sealed class ServerSessionTests : IAsyncLifetime
     public async Task 검사_저장_적용_방화벽_수신_순서로_시작하고_거꾸로_되돌린다()
     {
         Assert.True(await Start());
-        Assert.Equal(["detect", "capture", "save", "apply", "open", "transport"], Steps.Log);
+        Assert.Equal(["fw-record", "detect", "capture", "save", "apply", "open", "transport"], Steps.Log);
         Assert.Equal([new AddedAddress(Server, 24)], _rig.Store.Saved!.Addresses);
         Assert.Equal([SessionState.Checking, SessionState.Starting, SessionState.Running], _rig.States);
 
         await Session.StopAsync();
-        Assert.Equal(["transport-dispose", "close", "restore", "delete"], Steps.Log.Skip(6));
+        Assert.Equal(["transport-dispose", "close", "fw-forget", "restore", "delete"], Steps.Log.Skip(7));
         Assert.Equal([SessionState.Stopping, SessionState.Stopped], _rig.States.Skip(3));
         Assert.Empty(_rig.Errors);
         AssertCleanStop();
@@ -57,7 +57,8 @@ public sealed class ServerSessionTests : IAsyncLifetime
         // 검사 실패는 "확인하지 못함"이라 사용자의 확인 없이는 멈춘다
         Assert.False(await Start());
         Assert.Equal(restores ? 1 : 0, Steps.Count("restore"));
-        Assert.Equal(step is "open" or "transport" ? 1 : 0, Steps.Count("close"));
+        // 검사 규칙을 지운 것을 확인하려고 어느 단계에서 실패해도 닫는다
+        Assert.Equal(1, Steps.Count("close"));
         Assert.NotEmpty(_rig.Errors);
         AssertCleanStop();
     }
@@ -169,7 +170,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
     {
         _rig.Store.Saved = Sample.Saved(AddressMethod.WindowsTemporary, Sample.WinId, null, "192.168.0.250");
         Assert.True(await Start());
-        Assert.Equal(["load", "restore", "delete", "detect", "capture", "save", "apply"], Steps.Log.Take(7));
+        Assert.Equal(["load", "restore", "delete", "fw-record", "detect", "capture", "save", "apply"], Steps.Log.Take(8));
         Assert.Contains(NoticeCodes.RestoredLeftover, _rig.Notices);
     }
 
@@ -193,7 +194,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
     {
         _rig.Adapters.Set(Sample.Adapter(address: Server));
         Assert.True(await Start());
-        Assert.Equal(["detect", "open", "transport"], Steps.Log);
+        Assert.Equal(["fw-record", "detect", "open", "transport"], Steps.Log);
         await Session.StopAsync();
         Assert.Equal(0, Steps.Count("restore"));
         AssertCleanStop();
@@ -230,7 +231,7 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Assert.False(await Start(Rig.Request(unverified: true, connected: true)));
         var error = Assert.Single(_rig.ErrorList);
         Assert.Equal((ErrorCodes.OtherServer, "192.168.100.9"), (error.Code, error.Args[0]));
-        Assert.Equal(["detect"], Steps.Log);
+        Assert.Equal(["fw-record", "detect", "close", "fw-forget"], Steps.Log);
     }
 
     [Fact]

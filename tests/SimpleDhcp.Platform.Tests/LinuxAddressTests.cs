@@ -14,6 +14,9 @@ public class LinuxAddressTests
         public string? Active = Sample.Uuid;
         public string Device = "eth0";
         public string Configured = "";
+        /// <summary>connection up uuid의 종료 코드. 3(시간 초과)은 활성화가 뒤에서 이어진다.</summary>
+        public int UpExit;
+        public bool StaysActivating = true, DeleteKeepsProfile;
         private const string TempUuid = "99999999-8888-7777-6666-555555555555";
 
         public FakeLinux() => Runner.Respond = Respond;
@@ -46,7 +49,8 @@ public class LinuxAddressTests
             if (line.Contains("connection delete"))
             {
                 if (ProfileActive) { Addresses.RemoveAll(a => a.Label is null); Active = null; }
-                ProfileExists = ProfileActive = false;
+                ProfileActive = false;
+                ProfileExists = DeleteKeepsProfile;
                 return ok;
             }
             if (line.Contains("connection up id"))
@@ -59,6 +63,12 @@ public class LinuxAddressTests
             }
             if (line.Contains("connection up uuid"))
             {
+                if (UpExit != 0)
+                {
+                    if (UpExit == 3 && StaysActivating) Active = args[^1];
+                    DeviceState = UpExit == 3 ? "connecting (getting IP configuration)" : "disconnected";
+                    return new(UpExit, "", "failed");
+                }
                 if (UpFails) return new(4, "", "activation failed");
                 Active = args[^1];
                 return ok;
@@ -184,12 +194,59 @@ public class LinuxAddressTests
         await linux.Create().RestoreAsync(Sample.Saved(AddressMethod.NetworkManager, "eth0", Sample.Uuid, "192.168.100.1"), default);
     }
 
-    [Fact]
-    public async Task 링크가_있는데_원래_연결을_켜지_못하면_실패다()
+    private static SavedAddress Leftover => Sample.Saved(AddressMethod.NetworkManager, "eth0", Sample.Uuid, "192.168.100.1");
+
+    [Theory]
+    [InlineData(3, true)]  // DHCP 서버가 없어 시간 초과, 활성화는 이어진다
+    [InlineData(3, false)]
+    [InlineData(4, false)] // 활성화 실패
+    public async Task 임시_주소와_프로필이_없으면_원래_연결을_켜지_못해도_되돌리기는_끝난다(int exit, bool activating)
     {
-        var linux = new FakeLinux { ProfileExists = true, UpFails = true, Active = null, DeviceState = "disconnected" };
-        await Assert.ThrowsAsync<CommandFailedException>(() =>
-            linux.Create().RestoreAsync(Sample.Saved(AddressMethod.NetworkManager, "eth0", Sample.Uuid, "192.168.100.1"), default));
+        var linux = new FakeLinux { Active = null, UpExit = exit, StaysActivating = activating };
+        var configurator = linux.Create();
+        await configurator.ApplyAsync(Eth, Sample.Server, 24, default);
+        await configurator.RestoreAsync(Leftover, default);
+        Assert.False(linux.ProfileExists);
+        // NetworkManager가 포기한 뒤 다시 불러도 성공해 다음 시작을 막지 않는다
+        linux.Active = null;
+        await configurator.RestoreAsync(Leftover, default);
+    }
+
+    [Fact]
+    public async Task 임시_프로필이_남으면_실패다()
+    {
+        var linux = new FakeLinux { ProfileExists = true, Active = null, UpExit = 4, DeleteKeepsProfile = true };
+        await Assert.ThrowsAsync<CommandFailedException>(() => linux.Create().RestoreAsync(Leftover, default));
+    }
+
+    [Fact]
+    public async Task 임시_주소가_남으면_실패다()
+    {
+        var linux = new FakeLinux { ProfileExists = true, Active = null, UpExit = 4 };
+        linux.Addresses.Add(("192.168.100.1/24", "eth0:s"));
+        var respond = linux.Runner.Respond;
+        // 지웠는데도 남아 있는 것처럼 한다
+        linux.Runner.Respond = (file, args) => file == Ip && args[0] == "addr" && args[1] == "del"
+            ? new CommandResult(0, "", "") : respond(file, args);
+        await Assert.ThrowsAsync<CommandFailedException>(() => linux.Create().RestoreAsync(Leftover, default));
+    }
+
+    [Theory]
+    [InlineData("connection show")]
+    [InlineData("addr show")]
+    public async Task 확인하지_못하면_실패다(string broken)
+    {
+        var linux = new FakeLinux { ProfileExists = true, Active = null, UpExit = 4 };
+        var respond = linux.Runner.Respond;
+        var upTried = false;
+        linux.Runner.Respond = (file, args) =>
+        {
+            var line = string.Join(' ', args);
+            upTried |= line.Contains("connection up uuid");
+            return upTried && !line.Contains("connection up") && line.Contains(broken)
+                ? new CommandResult(1, "", "broken") : respond(file, args);
+        };
+        await Assert.ThrowsAsync<CommandFailedException>(() => linux.Create().RestoreAsync(Leftover, default));
     }
 
     [Fact]

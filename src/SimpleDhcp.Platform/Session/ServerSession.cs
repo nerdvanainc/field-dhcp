@@ -73,6 +73,10 @@ internal sealed partial class ServerSession
         public bool Owned;
         public SavedAddress? Saved;
         public bool FirewallOpened;
+        /// <summary>복원 파일에 이 어댑터의 방화벽 기록이 있다.</summary>
+        public bool FirewallRecorded;
+        /// <summary>앞서 남은 기록을 정리하지 못했다. 이번에 연 것만 닫아서는 뺄 수 없다.</summary>
+        public bool FirewallLeftover;
         public bool Running;
         /// <summary>고정 IP 장비 찾기. Running이 될 때 만든다.</summary>
         public StaticWork? Static;
@@ -204,6 +208,9 @@ internal sealed partial class ServerSession
         if ((dhcp || adapter.HasGateway) && !request.AllowConnectedNetwork)
             throw new StartFailure(ErrorCodes.ConnectedNetwork, Flag(dhcp), Flag(adapter.HasGateway));
 
+        // 검사 규칙부터 적는다
+        if (deps.Firewall.AddsRules) RecordFirewall(run);
+
         OtherServerResult found;
         try
         {
@@ -222,6 +229,35 @@ internal sealed partial class ServerSession
             var reason = ErrorText.Ascii(found.Reason ?? "");
             if (!request.AllowUnverified) throw new StartFailure(ErrorCodes.Unverified, reason);
             Tell(NoticeCodes.Unverified, reason);
+        }
+    }
+
+    /// <summary>적지 못하면 규칙을 추가하지 않는다.</summary>
+    private void RecordFirewall(Run run)
+    {
+        try
+        {
+            run.FirewallLeftover = deps.Restore.FirewallAdapters.Contains(AdapterId);
+            if (!run.FirewallLeftover) deps.Restore.SetFirewallAdapter(AdapterId, true);
+            run.FirewallRecorded = true;
+        }
+        catch (Exception e)
+        {
+            throw new StartFailure(ErrorCodes.SaveFailed, ErrorText.Reason(e));
+        }
+    }
+
+    private bool ForgetFirewall()
+    {
+        try
+        {
+            deps.Restore.SetFirewallAdapter(AdapterId, false);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Fail(ErrorCodes.RestoreFileDeleteFailed, ErrorText.Reason(e));
+            return false;
         }
     }
 
@@ -750,9 +786,13 @@ internal sealed partial class ServerSession
         await CloseTimeTransportAsync(run).ConfigureAwait(false);
         await CloseTftpListenerAsync(run).ConfigureAwait(false);
 
-        if (run.TftpFirewallOpened) faulted |= !await CloseTftpFirewallAsync().ConfigureAwait(false);
-        if (run.TimeFirewallOpened) faulted |= !await CloseTimeFirewallAsync().ConfigureAwait(false);
-        if (run.FirewallOpened) faulted |= !await CloseFirewallAsync().ConfigureAwait(false);
+        var closed = true;
+        if (run.TftpFirewallOpened) closed &= await CloseTftpFirewallAsync().ConfigureAwait(false);
+        if (run.TimeFirewallOpened) closed &= await CloseTimeFirewallAsync().ConfigureAwait(false);
+        // 검사 규칙만 열었어도 지운 것을 확인한다
+        if (run.FirewallOpened || run.FirewallRecorded) closed &= await CloseFirewallAsync().ConfigureAwait(false);
+        faulted |= !closed;
+        if (run.FirewallRecorded && !run.FirewallLeftover && closed) faulted |= !ForgetFirewall();
         if (run.Saved is { } saved) faulted |= !await UndoAsync(saved).ConfigureAwait(false);
         // 123번을 놓은 뒤에 시간 서비스를 다시 시작한다
         faulted |= !await host.TimeHold.ReleaseAsync(this).ConfigureAwait(false);

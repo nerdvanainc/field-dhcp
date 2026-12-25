@@ -204,7 +204,7 @@ public sealed class PktMonTests
     [Fact]
     public void Linux_소켓_주소의_배치()
     {
-        var address = LinuxArpSocket.Address(5);
+        var address = LinuxPacketSocket.Address(5);
         Assert.Equal(20, address.Length);
         Assert.Equal(17, BitConverter.ToUInt16(address));
         Assert.Equal([0x08, 0x06], address[2..4]);

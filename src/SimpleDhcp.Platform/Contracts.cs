@@ -81,12 +81,21 @@ public interface IRestoreStore
     bool TimeServiceStopped { get; }
     /// <summary>항목이 없고 false면 파일을 지운다.</summary>
     void SetTimeServiceStopped(bool stopped);
+    /// <summary>
+    /// 방화벽 규칙을 지웠는지 확인하지 못한 어댑터. 규칙 이름과 명령은 코드에서 만들므로 ID만 둔다.
+    /// 규칙을 만들지 않는 구현(시연, 시험)은 기본 동작을 쓴다.
+    /// </summary>
+    IReadOnlyList<string> FirewallAdapters => [];
+    /// <summary>규칙을 추가하기 전에 true, 모두 지운 것을 확인한 뒤에 false. 남길 것이 없으면 파일을 지운다.</summary>
+    void SetFirewallAdapter(string adapterId, bool opened) { }
     /// <summary>다른 프로세스가 서버를 돌리고 있으면 null.</summary>
     IDisposable? TryLock();
 }
 
 public interface IFirewall
 {
+    /// <summary>OS에 규칙을 만드는지. 안내만 하면 false이고 기록할 것이 없다.</summary>
+    bool AddsRules => true;
     /// <summary>반환값은 사용자에게 보일 안내(Linux의 허용 명령). 없으면 null.</summary>
     Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c);
     /// <summary>그 어댑터의 규칙만 지운다.</summary>
@@ -97,7 +106,7 @@ public interface IFirewall
     /// <summary>TFTP 서버(UDP 69)를 그 대역에서만 받게 연다. 반환값은 <see cref="OpenAsync"/>와 같다.</summary>
     Task<string?> OpenTftpServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c);
     Task CloseTftpServerAsync(string adapterId, CancellationToken c);
-    /// <summary>강제 종료로 남은 규칙과 예전 이름의 규칙을 지운다. 동작 중인 서버가 없을 때만 부른다.</summary>
+    /// <summary>강제 종료로 남은 규칙과 예전 이름의 규칙을 지운다. 그 어댑터들의 서버가 동작 중이 아닐 때만 부른다.</summary>
     Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c);
 }
 

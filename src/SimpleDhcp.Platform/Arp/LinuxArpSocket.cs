@@ -8,50 +8,59 @@ using SimpleDhcp.Core.Arp;
 
 namespace SimpleDhcp.Platform;
 
-/// <summary>인터페이스 하나에 묶은 AF_PACKET(ETH_P_ARP) 소켓. root가 필요하다.</summary>
-internal sealed partial class LinuxArpSocket : IDisposable
+/// <summary>이더넷 프레임을 그대로 주고받는다. 시험에서는 가짜를 넣는다.</summary>
+internal interface IPacketSocket : IDisposable
+{
+    void Send(byte[] frame);
+    /// <summary>받은 것이 없으면 0.</summary>
+    int Receive(byte[] buffer, int timeoutMs);
+}
+
+/// <summary>
+/// 인터페이스 하나에 묶은 AF_PACKET 소켓. root가 필요하다. 커널의 IP 처리(rp_filter, 방화벽)보다 앞에서 받는다.
+/// </summary>
+internal sealed partial class LinuxPacketSocket : IPacketSocket
 {
     private const int AfPacket = 17, SockRaw = 3, SockCloExec = 0x80000, MsgDontWait = 0x40;
-    private const ushort EtherArp = 0x0806;
+    public const ushort EtherArp = 0x0806, EtherIpv4 = 0x0800;
     private const short PollIn = 1;
     private const int Interrupted = 4, Again = 11, NetworkDown = 100;
 
     private readonly int _fd;
 
     [SupportedOSPlatform("linux")]
-    private LinuxArpSocket(int fd) => _fd = fd;
+    private LinuxPacketSocket(int fd) => _fd = fd;
 
     /// <summary>struct sockaddr_ll. 프로토콜은 네트워크 바이트 순서다.</summary>
-    public static byte[] Address(int interfaceIndex)
+    public static byte[] Address(int interfaceIndex, ushort etherType = EtherArp)
     {
         var address = new byte[20];
         BitConverter.TryWriteBytes(address, (ushort)AfPacket);
-        BinaryPrimitives.WriteUInt16BigEndian(address.AsSpan(2), EtherArp);
+        BinaryPrimitives.WriteUInt16BigEndian(address.AsSpan(2), etherType);
         BitConverter.TryWriteBytes(address.AsSpan(4), interfaceIndex);
         return address;
     }
 
     [SupportedOSPlatform("linux")]
-    public static LinuxArpSocket Open(string device)
+    public static LinuxPacketSocket Open(string device, ushort etherType = EtherArp)
     {
         var index = if_nametoindex(device);
         if (index == 0) throw new IOException("Network device not found");
         // 프로토콜 0으로 열고 묶을 때 정해야 다른 인터페이스의 것이 섞이지 않는다
         var fd = socket(AfPacket, SockRaw | SockCloExec, 0);
         if (fd < 0) throw Failed("socket");
-        var address = Address((int)index);
+        var address = Address((int)index, etherType);
         if (bind(fd, address, address.Length) != 0)
         {
             var error = Failed("bind");
             _ = close(fd);
             throw error;
         }
-        return new LinuxArpSocket(fd);
+        return new LinuxPacketSocket(fd);
     }
 
     private static IOException Failed(string what) => new($"{what} failed with errno {Marshal.GetLastPInvokeError()}");
 
-    /// <summary>받은 것이 없으면 0.</summary>
     [SupportedOSPlatform("linux")]
     public int Receive(byte[] buffer, int timeoutMs)
     {
@@ -106,7 +115,7 @@ internal sealed partial class LinuxArpSocket : IDisposable
 internal sealed class LinuxArpListener : IArpListener
 {
     private const int PollMs = 200;
-    private readonly LinuxArpSocket _socket;
+    private readonly LinuxPacketSocket _socket;
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<byte[]> _frames = Channel.CreateBounded<byte[]>(
         new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest });
@@ -114,7 +123,7 @@ internal sealed class LinuxArpListener : IArpListener
 
     public LinuxArpListener(string device)
     {
-        _socket = LinuxArpSocket.Open(device);
+        _socket = LinuxPacketSocket.Open(device);
         _reader = Task.Factory.StartNew(Read, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
@@ -152,21 +161,8 @@ internal sealed class LinuxArpListener : IArpListener
     public static Task<bool> IsAddressInUseAsync(AdapterInfo adapter, IPAddress address, CancellationToken cancel)
         => Task.Run(() =>
         {
-            using var socket = LinuxArpSocket.Open(adapter.Id);
-            var probe = ArpPacket.BuildProbe(adapter.Mac, address);
-            var buffer = new byte[2048];
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                cancel.ThrowIfCancellationRequested();
-                socket.Send(probe);
-                var start = TimeProvider.System.GetTimestamp();
-                while (TimeProvider.System.GetElapsedTime(start) < TimeSpan.FromMilliseconds(PollMs))
-                {
-                    var length = socket.Receive(buffer, 50);
-                    if (length > 0 && ArpPacket.TryParse(buffer.AsSpan(0, length), out var packet)
-                        && packet!.SenderIp.Equals(address) && packet.SenderMac != adapter.Mac) return true;
-                }
-            }
-            return false;
+            using var socket = LinuxPacketSocket.Open(adapter.Id);
+            return LinuxArpProbe.Ask(socket, ArpPacket.BuildProbe(adapter.Mac, address), address, adapter.Mac,
+                attempts: 3, TimeSpan.FromMilliseconds(PollMs), cancel) is not null;
         }, cancel);
 }
