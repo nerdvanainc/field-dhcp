@@ -133,4 +133,22 @@ public sealed class UiText(string language)
     public string PingErrorTtl => Get("ping_error_ttl");
     public string PingErrorFailed => Get("ping_error_failed");
     public string PingErrorError => Get("ping_error_error");
+    public string AdviceNoLink => Get("advice_nolink");
+    public string AdviceNoRequest => Get("advice_norequest");
+    public string AdviceOfferNotAccepted => Get("advice_offernotaccepted");
+    public string AdvicePoolExhausted => Get("advice_poolexhausted");
+    public string AdviceLinkFlapping => Get("advice_linkflapping");
+    public string AdviceSlowLink => Get("advice_slowlink");
+    public string MenuCopyCommand => Get("menu_copy_command");
+    public string TerminalOpened => Get("terminal_opened");
+    public string SetSshUser => Get("set_ssh_user");
+    public string SetTerminal => Get("set_terminal");
+    public string SetTerminalProgram => Get("set_terminal_program");
+    public string SetTerminalArgs => Get("set_terminal_args");
+    public string SetTerminalHint => Get("set_terminal_hint");
+    public string ErrSshUser => Get("err_ssh_user");
+    public string ErrTerminalProgram => Get("err_terminal_program");
+    public string ErrTerminalArgs => Get("err_terminal_args");
+    public string Export => Get("export");
+    public string ExportTitle => Get("export_title");
 }

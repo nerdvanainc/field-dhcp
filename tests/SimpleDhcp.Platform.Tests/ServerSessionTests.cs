@@ -477,4 +477,61 @@ public sealed class ServerSessionTests : IAsyncLifetime
         Assert.True(_rig.Adapters.Disposed);
         Assert.False(await Start());
     }
+
+    private DhcpActivityKind[] Kinds => _rig.Activity.Select(a => a.Kind).ToArray();
+
+    [Fact]
+    public async Task 요청을_받고_OFFER를_보낸_것을_알린다()
+    {
+        Assert.True(await Start());
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Discover));
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Request, Server, Offered));
+        await _rig.Until(() => _rig.Leases.Count == 1);
+        Assert.Equal([DhcpActivityKind.Discover, DhcpActivityKind.Offer, DhcpActivityKind.Request], Kinds);
+        Assert.All(_rig.Activity, a => Assert.Equal(Rig.Device, a.Mac));
+    }
+
+    [Fact]
+    public async Task 보내지_못한_OFFER는_알리지_않는다()
+    {
+        Assert.True(await Start());
+        _rig.Transport.FailSends = 1;
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Discover));
+        await _rig.Until(() => _rig.Notices.Contains(NoticeCodes.SendFailed));
+        Assert.Equal([DhcpActivityKind.Discover], Kinds);
+    }
+
+    [Fact]
+    public async Task 요청이_쏟아져도_알림은_제한하고_링크가_끊기면_다시_알린다()
+    {
+        Assert.True(await Start());
+        for (var i = 0; i < 50; i++) _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Discover, xid: (uint)i));
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Request, Server, Offered));
+        await _rig.Until(() => _rig.Leases.Count == 1);
+        Assert.Equal(51, _rig.Transport.Sent.Count);
+        Assert.Equal([DhcpActivityKind.Discover, DhcpActivityKind.Offer, DhcpActivityKind.Request], Kinds);
+
+        var up = _rig.Adapters.GetAdapters()[0];
+        _rig.Adapters.Set(up with { IsUp = false });
+        await _rig.Until(() => _rig.Notices.Contains(NoticeCodes.LinkDown), Tick);
+        _rig.Adapters.Set(up);
+        await _rig.Until(() => _rig.Notices.Contains(NoticeCodes.LinkUp), Tick);
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Discover));
+        await _rig.Until(() => _rig.Activity.Count == 5);
+    }
+
+    [Fact]
+    public async Task 주소가_없다는_알림도_제한한다()
+    {
+        var request = Rig.Request();
+        var one = request.Config.PoolFirst;
+        // 범위의 주소 하나를 다른 장비가 가지고 있다
+        var held = new Lease(new MacAddress(0x020000000001), one, null, _rig.Time.GetUtcNow(), _rig.Time.GetUtcNow().AddHours(1));
+        Assert.True(await Start(request with { Config = request.Config with { PoolLast = one }, KnownLeases = [held] }));
+        for (var i = 0; i < 20; i++) _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Discover, xid: (uint)i));
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Release));
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Request, Server, Offered));
+        await _rig.Until(() => _rig.Transport.Sent.Count == 1); // 마지막 REQUEST의 NAK
+        Assert.Equal(LeaseEventKind.PoolExhausted, Assert.Single(_rig.Leases).Kind);
+    }
 }

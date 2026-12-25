@@ -23,6 +23,7 @@ internal static class HelperConnection
             e.Lease is null ? null : IpcConvert.ToDto(e.Lease), e.OtherServer?.ToString()));
         session.Notice += n => Send(new NoticeMessage(n.Code, [.. n.Args]));
         session.Error += e => Send(new ErrorMessage(e.Code, [.. e.Args]));
+        session.Activity += a => Send(new ActivityMessage(a.Kind.ToString(), a.Mac.ToString()));
 
         using var broken = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var writer = Task.Run(async () =>

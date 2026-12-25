@@ -57,6 +57,8 @@ public interface IServerControl : IAsyncDisposable
     SessionState State { get; }
     event Action<SessionState>? StateChanged;
     event Action<LeaseEvent>? LeaseChanged;
+    /// <summary>요청 받음과 OFFER 보냄. 연결 진단용이며 빈도를 제한해서 낸다.</summary>
+    event Action<DhcpActivity>? Activity;
     event Action<SessionNotice>? Notice;
     event Action<SessionError>? Error;
 

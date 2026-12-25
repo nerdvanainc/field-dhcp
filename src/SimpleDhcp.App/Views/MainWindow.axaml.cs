@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SimpleDhcp.App.Services;
@@ -28,6 +29,7 @@ public partial class MainWindow : Window
             ? clipboard.SetTextAsync(text)
             : Task.FromException(new InvalidOperationException("No clipboard"));
         vm.OpenUri = uri => Launcher.LaunchUriAsync(uri);
+        vm.PickExportFile = PickExportFileAsync;
         ApplyBounds();
 
         // 창을 옮기거나 키울 때마다 저장하지 않고 잠시 모았다가 저장한다
@@ -46,6 +48,22 @@ public partial class MainWindow : Window
     public event Action<DeviceCardViewModel>? PingRequested;
     /// <summary>창 위치와 크기가 바뀌었다.</summary>
     public event Action? BoundsChanged;
+
+    private async Task<Stream?> PickExportFileAsync(string name)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = _vm.L.ExportTitle,
+            SuggestedFileName = name,
+            DefaultExtension = "csv",
+            FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }],
+        });
+        if (file is null) return null;
+        var stream = await file.OpenWriteAsync();
+        // 더 긴 파일을 덮어쓸 때 뒤가 남지 않게 한다
+        if (stream.CanSeek) stream.SetLength(0);
+        return stream;
+    }
 
     public void ShowExiting() => ExitOverlay.IsVisible = true;
 
@@ -114,6 +132,19 @@ public partial class MainWindow : Window
     private async void Stop_Click(object? sender, RoutedEventArgs e) => await _vm.StopAsync();
     private async void Restore_Click(object? sender, RoutedEventArgs e) => await _vm.RestoreAsync();
     private void Settings_Click(object? sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
+
+    private async void Export_Click(object? sender, RoutedEventArgs e)
+    {
+        try { await _vm.ExportAsync(); }
+        catch (Exception x) { System.Diagnostics.Trace.TraceWarning("Cannot export: {0}", x.Message); }
+    }
+
+    private async void CopyCommand_Click(object? sender, RoutedEventArgs e)
+    {
+        // 하위 항목의 Click이 위 메뉴로 올라온다
+        if (Card(sender) is { } card && (e.Source as StyledElement)?.DataContext is string command)
+            await _vm.CopyCommandAsync(card, command);
+    }
 
     private async void CopyMessage_Click(object? sender, RoutedEventArgs e)
     {

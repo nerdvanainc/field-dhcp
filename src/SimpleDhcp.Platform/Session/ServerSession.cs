@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using SimpleDhcp.Core;
+using SimpleDhcp.Core.Diagnostics;
 using SimpleDhcp.Core.Dhcp;
 
 namespace SimpleDhcp.Platform;
@@ -24,8 +25,9 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(2);
 
     /// <summary>시작부터 되돌리기가 끝날 때까지의 상태 하나.</summary>
-    private sealed class Run(SessionRequest request, CancellationTokenSource start)
+    private sealed class Run(SessionRequest request, CancellationTokenSource start, TimeProvider time)
     {
+        public ActivityThrottle Throttle { get; } = new(time);
         public SessionRequest Request { get; } = request;
         public CancellationTokenSource Start { get; } = start;
         public IReadOnlyDictionary<MacAddress, IPAddress> Reservations = request.Config.Reservations; // _gate
@@ -72,6 +74,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
     public SessionState State => _state;
     public event Action<SessionState>? StateChanged;
     public event Action<LeaseEvent>? LeaseChanged;
+    public event Action<DhcpActivity>? Activity;
     public event Action<SessionNotice>? Notice;
     public event Action<SessionError>? Error;
 
@@ -82,7 +85,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         {
             if (_disposed) return false;
             if (_current is null)
-                _current = run = new Run(request, CancellationTokenSource.CreateLinkedTokenSource(cancel));
+                _current = run = new Run(request, CancellationTokenSource.CreateLinkedTokenSource(cancel), deps.Time);
         }
         if (run is null)
         {
@@ -355,6 +358,7 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
             try
             {
                 if (!DhcpMessage.TryParse(data, out var message)) continue;
+                ReportRequest(run, message!);
                 var outcome = await run.Engine!.HandleAsync(message!, token).ConfigureAwait(false);
                 if (outcome is { Reply: { } reply, Destination: { } destination })
                 {
@@ -368,8 +372,11 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
                         Tell(NoticeCodes.SendFailed, Reason(e));
                         continue;
                     }
+                    if (reply.Type == DhcpMessageType.Offer) Report(run, new(DhcpActivityKind.Offer, reply.ClientMac));
                 }
                 if (outcome.Event is not { } leaseEvent) continue;
+                // 가득 찬 범위에는 DISCOVER마다 생긴다
+                if (leaseEvent.Kind == LeaseEventKind.PoolExhausted && !run.Throttle.AllowPoolExhausted()) continue;
                 if (leaseEvent.Kind == LeaseEventKind.OtherServerSeen)
                 {
                     run.Halted = true;
@@ -384,6 +391,19 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
                 Tell(NoticeCodes.PacketFailed, Reason(e));
             }
         }
+    }
+
+    /// <summary>엔진이 다루는 DISCOVER와 REQUEST만 알린다.</summary>
+    private void ReportRequest(Run run, DhcpMessage message)
+    {
+        if (message.Op != 1 || !IPAddress.Any.Equals(message.GiAddr) || !message.ClientMac.IsUnicastDevice) return;
+        if (message.Type == DhcpMessageType.Discover) Report(run, new(DhcpActivityKind.Discover, message.ClientMac));
+        else if (message.Type == DhcpMessageType.Request) Report(run, new(DhcpActivityKind.Request, message.ClientMac));
+    }
+
+    private void Report(Run run, DhcpActivity activity)
+    {
+        if (run.Throttle.Allow(activity)) Raise(Activity, activity);
     }
 
     private void OnAdaptersChanged()
@@ -438,7 +458,11 @@ public sealed class ServerSession(SessionDependencies deps) : IServerControl
         if (adapter is not { IsUp: true })
         {
             // 장비가 재부팅하면 링크가 끊긴다. 중지하지 않고 기다린다
-            if (!run.LinkDown) Tell(NoticeCodes.LinkDown, run.Adapter.Name);
+            if (!run.LinkDown)
+            {
+                run.Throttle.Reset();
+                Tell(NoticeCodes.LinkDown, run.Adapter.Name);
+            }
             run.LinkDown = true;
             return;
         }

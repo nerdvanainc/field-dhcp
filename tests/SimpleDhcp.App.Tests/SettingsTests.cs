@@ -92,6 +92,8 @@ public class SettingsTests
         s.Reservations[0].Address = "192.0.2.5";
         Assert.True(s.Save());
         Assert.False(s.NeedsRestart);
+        // 전달은 화면 스레드 밖에서 한다
+        await Harness.Until(() => h.Control.Reservations.Count > 0);
         Assert.Equal("192.0.2.5", h.Control.Reservations[^1][MacA].ToString());
         Assert.Equal("192.0.2.5", h.Data.Reservations[MacA.ToString()]);
 

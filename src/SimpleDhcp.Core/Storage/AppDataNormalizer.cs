@@ -55,6 +55,9 @@ internal static class AppDataNormalizer
         var defaults = new AppSettings();
         if (s.Language is not ("auto" or "ko" or "en")) s.Language = defaults.Language;
         s.AdapterId ??= "";
+        s.SshUser = s.SshUser is { } user && SshUser.IsValid(user) ? user : "";
+        s.TerminalProgram = CommandText(s.TerminalProgram, 1024);
+        s.TerminalArguments = CommandText(s.TerminalArguments, 2048);
         s.ServerAddress = Address(s.ServerAddress) ?? "";
         s.PoolFirst = Address(s.PoolFirst) ?? "";
         s.PoolLast = Address(s.PoolLast) ?? "";
@@ -70,6 +73,9 @@ internal static class AppDataNormalizer
         s.Width = Size(s.Width);
         s.Height = Size(s.Height);
     }
+
+    private static string CommandText(string? text, int maxLength)
+        => text is not null && text.Length <= maxLength && !text.Any(char.IsControl) ? text.Trim() : "";
 
     private static string? Mac(string? text)
         => MacAddress.TryParse(text, out var mac) && mac.IsUnicastDevice ? mac.ToString() : null;

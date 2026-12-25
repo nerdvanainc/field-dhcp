@@ -38,6 +38,7 @@ internal sealed class RemoteServerControl(
     public SessionState State => _state;
     public event Action<SessionState>? StateChanged;
     public event Action<LeaseEvent>? LeaseChanged;
+    public event Action<DhcpActivity>? Activity;
     public event Action<SessionNotice>? Notice;
     public event Action<SessionError>? Error;
 
@@ -206,6 +207,9 @@ internal sealed class RemoteServerControl(
                 IPAddress? other = lease.OtherServer is null ? null : IpcConvert.Address(lease.OtherServer);
                 Raise(LeaseChanged, new LeaseEvent(IpcConvert.Name<LeaseEventKind>(lease.Kind),
                     lease.Lease is null ? null : IpcConvert.FromDto(lease.Lease), other));
+                break;
+            case ActivityMessage activity:
+                Raise(Activity, new DhcpActivity(IpcConvert.Name<DhcpActivityKind>(activity.Kind), IpcConvert.Mac(activity.Mac)));
                 break;
             case NoticeMessage notice:
                 Raise(Notice, new SessionNotice(notice.Code, Args(notice.Args)));

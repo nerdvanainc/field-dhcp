@@ -22,6 +22,12 @@ public sealed class AppSettings
     public List<string> StaticSubnets { get; set; } = DefaultStaticSubnets();
     /// <summary>알림 창이 뜰 때 소리를 낸다.</summary>
     public bool NotifySound { get; set; } = true;
+    /// <summary>SSH로 접속할 때의 사용자 이름. 비어 있으면 지정하지 않는다. 비밀번호는 저장하지 않는다.</summary>
+    public string SshUser { get; set; } = "";
+    /// <summary>SSH와 TELNET을 열 프로그램. 비어 있으면 자동 선택이다.</summary>
+    public string TerminalProgram { get; set; } = "";
+    /// <summary>직접 지정한 프로그램의 인자. {protocol}(ssh 또는 telnet), {ip}, {port}, {user}를 바꿔 넣는다.</summary>
+    public string TerminalArguments { get; set; } = "";
     public double? Left { get; set; }
     public double? Top { get; set; }
     public double? Width { get; set; }
@@ -44,6 +50,8 @@ public sealed class LeaseRecord
     public string? HostName { get; set; }
     public DateTimeOffset GrantedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
+    /// <summary>이 장비를 처음 본 때. 예전 저장 파일에는 없다.</summary>
+    public DateTimeOffset? FirstSeenAt { get; set; }
 
     public static LeaseRecord From(Lease lease) => new()
     {

@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using SimpleDhcp.App.Services;
 using SimpleDhcp.Core;
 using SimpleDhcp.Core.Dhcp;
+using SimpleDhcp.Core.Diagnostics;
 using SimpleDhcp.Core.Storage;
 using SimpleDhcp.Core.Text;
 using SimpleDhcp.Core.Vendors;
@@ -15,7 +16,7 @@ namespace SimpleDhcp.App.ViewModels;
 
 public sealed record MainDependencies(
     IServerControl Control, IAdapterProvider Adapters, IRestoreStore Restore, IPortScan Scanner,
-    VendorDatabase Vendors, TimeProvider Time, Action<Action> Post, INoticeSound? Sound = null);
+    VendorDatabase Vendors, TimeProvider Time, Action<Action> Post, INoticeSound? Sound = null, ITerminal? Terminal = null);
 
 public sealed record ConfirmRequest(string Title, string Message, string Risk, string Continue, string Cancel);
 
@@ -70,10 +71,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ui = ui;
         L = new UiText(Strings.ResolveLanguage(data.Settings.Language, ui));
         _state = deps.Control.State;
+        _advisor = new ConnectionAdvisor(deps.Time);
         InitializeDevices();
 
         deps.Control.StateChanged += OnStateChanged;
         deps.Control.LeaseChanged += OnLeaseChanged;
+        deps.Control.Activity += OnActivity;
         deps.Control.Notice += OnNotice;
         deps.Control.Error += OnError;
         deps.Adapters.Changed += OnAdaptersChanged;
@@ -131,13 +134,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         var wasActive = IsActive;
+        var wasRunning = IsRunning;
         _state = state;
         if (state != SessionState.Running)
         {
             StopScans();
             _linkDown = false;
             Remove(NoticeCodes.LinkDown);
+            StopAdvice();
         }
+        else if (!wasRunning) StartAdvice();
         RaiseState();
         if (wasActive && !IsActive) _ = RefreshAdaptersAsync();
     });
@@ -256,6 +262,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _selected = next ?? (IsActive ? keep : Adapters.FirstOrDefault());
         }
         ApplyAddress();
+        UpdateSpeed();
         RaiseState();
     }
 
@@ -498,10 +505,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             case NoticeCodes.LinkDown:
                 _linkDown = true;
+                LinkChanged(false);
                 break;
             case NoticeCodes.LinkUp:
                 _linkDown = false;
                 Remove(NoticeCodes.LinkDown);
+                LinkChanged(true);
                 return;
             case NoticeCodes.RestorePending:
                 _restorePending = true;
@@ -562,10 +571,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _disposed = true;
         _deps.Control.StateChanged -= OnStateChanged;
         _deps.Control.LeaseChanged -= OnLeaseChanged;
+        _deps.Control.Activity -= OnActivity;
         _deps.Control.Notice -= OnNotice;
         _deps.Control.Error -= OnError;
         _deps.Adapters.Changed -= OnAdaptersChanged;
         _expiry.Dispose();
+        StopAdvice();
         DisposeDevices();
     }
 }

@@ -58,6 +58,7 @@ public sealed partial class MainViewModel
             Vendor = _deps.Vendors.Find(mac) ?? "",
             IsReserved = _data.Reservations.ContainsKey(mac.ToString()),
             CanScan = IsRunning,
+            SshUser = () => _data.Settings.SshUser,
         };
         card.Alias = _data.Aliases.GetValueOrDefault(mac.ToString(), "");
         return card;
@@ -89,6 +90,7 @@ public sealed partial class MainViewModel
     private void OnLeaseChanged(LeaseEvent e) => _deps.Post(() =>
     {
         if (_disposed) return;
+        Diagnose(e);
         if (e.Kind == LeaseEventKind.PoolExhausted)
         {
             Add(AppMessage("app.pool-exhausted"));
@@ -119,7 +121,7 @@ public sealed partial class MainViewModel
             case LeaseEventKind.Declined:
                 Add(AppMessage("app.declined", lease.Address.ToString()));
                 Stop(lease.Mac, card);
-                if (card is null || !lease.Address.Equals(card.Address)) return;
+                if (card is null || !lease.Address.Equals(card.Address)) break;
                 card.ExpiresAt = lease.ExpiresAt;
                 card.IsOffline = true;
                 card.Refresh();
@@ -127,6 +129,7 @@ public sealed partial class MainViewModel
                 Changed();
                 break;
         }
+        MarkSeen(lease.Mac);
         Raise(nameof(IsEmpty));
     });
 
@@ -167,8 +170,13 @@ public sealed partial class MainViewModel
     private void Store(Lease lease)
     {
         var mac = lease.Mac.ToString();
+        var record = LeaseRecord.From(lease);
+        // 예전 저장 파일의 기록에는 처음 본 시각이 없어 그때의 부여 시각을 쓴다
+        record.FirstSeenAt = _data.Leases.FirstOrDefault(r => r.Mac == mac) is { } previous
+            ? previous.FirstSeenAt ?? previous.GrantedAt
+            : _deps.Time.GetUtcNow();
         _data.Leases.RemoveAll(r => r.Mac == mac);
-        _data.Leases.Add(LeaseRecord.From(lease));
+        _data.Leases.Add(record);
         Changed();
     }
 
@@ -387,9 +395,45 @@ public sealed partial class MainViewModel
         {
             await OpenUriAsync(url);
         }
-        else if (ServiceCommands.Command(address, service.Info) is { } command)
-            await CopyAsync(card, command, L.Format("copied_value", command));
+        else if (ServiceCommands.Command(address, service.Info, _data.Settings.SshUser) is { } command)
+            await OpenTerminalAsync(card, address, service.Info, command);
     }
+
+    /// <summary>터미널로 연다. 열 수 없으면 이유를 알리고 명령을 복사한다.</summary>
+    private async Task OpenTerminalAsync(DeviceCardViewModel card, IPAddress address, ServiceInfo service, string command)
+    {
+        if (_deps.Terminal is not { } terminal)
+        {
+            await CopyCommandAsync(card, command);
+            return;
+        }
+        var s = _data.Settings;
+        var error = terminal.Open(service.Kind, address, service.Port,
+            new TerminalSettings(s.SshUser, s.TerminalProgram, s.TerminalArguments));
+        if (error == TerminalError.None)
+        {
+            ShowOnCard(card, L.Format("terminal_opened", command));
+            return;
+        }
+        Add(AppMessage(TerminalMessageCode(error)));
+        await CopyCommandAsync(card, command);
+    }
+
+    internal static string TerminalMessageCode(TerminalError error) => "app.terminal-" + error switch
+    {
+        TerminalError.BadUser => "bad-user",
+        TerminalError.UserRequired => "user-required",
+        TerminalError.BadArguments => "bad-arguments",
+        TerminalError.ProgramNotFound => "program-not-found",
+        TerminalError.NoSsh => "no-ssh",
+        TerminalError.NoTelnet => "no-telnet",
+        TerminalError.NoTerminal => "no-terminal",
+        TerminalError.LaunchFailed => "launch-failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(error), error, "Not a failure"),
+    };
+
+    public Task CopyCommandAsync(DeviceCardViewModel card, string command)
+        => CopyAsync(card, command, L.Format("copied_value", command));
 
     /// <summary>기본 브라우저로 연다. 열지 못하면 false.</summary>
     public async Task<bool> OpenUriAsync(Uri uri)
@@ -417,6 +461,12 @@ public sealed partial class MainViewModel
     private async Task CopyAsync(DeviceCardViewModel card, string text, string shown)
     {
         await CopyTextAsync(text);
+        ShowOnCard(card, shown);
+    }
+
+    /// <summary>카드 아래에 잠깐 보인다.</summary>
+    private void ShowOnCard(DeviceCardViewModel card, string shown)
+    {
         foreach (var other in Devices.Where(c => c.HasCopied)) other.CopiedText = "";
         card.CopiedText = shown;
         _copiedTimer?.Dispose();
@@ -490,7 +540,9 @@ public sealed partial class MainViewModel
         _lastGrant.Remove(card.Mac);
         _data.Leases.RemoveAll(r => r.Mac == card.MacText);
         _data.Aliases.Remove(card.MacText);
+        _seen.Remove(card.Mac);
         Changed();
         Raise(nameof(IsEmpty));
+        RaiseExport();
     }
 }

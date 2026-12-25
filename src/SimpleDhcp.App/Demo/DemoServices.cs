@@ -43,13 +43,15 @@ internal static class DemoData
 }
 
 /// <summary>권한도 네트워크도 쓰지 않는 서버. 잠시 뒤 가짜 장비에 IP를 준 것처럼 알린다.</summary>
-internal sealed class DemoControl(TimeProvider time, TimeSpan step) : IServerControl
+/// <param name="beforeGrant">첫 OFFER와 부여 사이의 기다림. 그동안 연결 진단 안내가 보인다.</param>
+internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<CancellationToken, Task> beforeGrant) : IServerControl
 {
     private CancellationTokenSource? _run;
 
     public SessionState State { get; private set; }
     public event Action<SessionState>? StateChanged;
     public event Action<LeaseEvent>? LeaseChanged;
+    public event Action<DhcpActivity>? Activity;
     public event Action<SessionNotice>? Notice { add { } remove { } }
     public event Action<SessionError>? Error { add { } remove { } }
 
@@ -83,10 +85,16 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step) : IServerCon
     {
         try
         {
+            await Task.Delay(step, time, cancel);
+            MacAddress.TryParse(DemoData.Devices[0].Mac, out var first);
+            Activity?.Invoke(new(DhcpActivityKind.Discover, first));
+            Activity?.Invoke(new(DhcpActivityKind.Offer, first));
+            await beforeGrant(cancel);
             foreach (var device in DemoData.Devices)
             {
                 await Task.Delay(step, time, cancel);
                 MacAddress.TryParse(device.Mac, out var mac);
+                Activity?.Invoke(new(DhcpActivityKind.Request, mac));
                 var now = time.GetUtcNow();
                 var lease = new Lease(mac, IPAddress.Parse(device.Address), device.Host.Length > 0 ? device.Host : null,
                     now, now.AddHours(1));

@@ -51,6 +51,18 @@
                 <Button x:Name="AddButton" Content="{Binding L.SetAdd}" Click="Add_Click"/>
                 <TextBlock x:Name="ReservationError" Classes="error small" Text="{Binding ReservationError}" IsVisible="{Binding ReservationError.Length}"/>
 
+                <TextBlock Classes="section" Text="{Binding L.SetSshUser}" TextWrapping="Wrap"/>
+                <TextBox x:Name="SshUserBox" Text="{Binding SshUser, Mode=TwoWay}" Width="200" HorizontalAlignment="Left"/>
+                <TextBlock Classes="error small" Text="{Binding SshUserError}" IsVisible="{Binding SshUserError.Length}"/>
+                <TextBlock Classes="section" Text="{Binding L.SetTerminal}" TextWrapping="Wrap"/>
+                <TextBlock Classes="muted small" Text="{Binding L.SetTerminalProgram}"/>
+                <TextBox x:Name="TerminalProgramBox" Text="{Binding TerminalProgram, Mode=TwoWay}"/>
+                <TextBlock Classes="error small" Text="{Binding TerminalProgramError}" IsVisible="{Binding TerminalProgramError.Length}"/>
+                <TextBlock Classes="muted small" Text="{Binding L.SetTerminalArgs}" Margin="0,4,0,0"/>
+                <TextBox x:Name="TerminalArgsBox" Text="{Binding TerminalArguments, Mode=TwoWay}"/>
+                <TextBlock Classes="error small" Text="{Binding TerminalArgumentsError}" IsVisible="{Binding TerminalArgumentsError.Length}"/>
+                <TextBlock Classes="muted small" Text="{Binding L.SetTerminalHint}" TextWrapping="Wrap"/>
+
                 <TextBlock Classes="section" Text="{Binding L.SetSound}"/>
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <CheckBox x:Name="SoundBox" IsChecked="{Binding NotifySound, Mode=TwoWay}" Content="{Binding L.SetSound}"/>

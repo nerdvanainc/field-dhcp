@@ -93,6 +93,17 @@ public sealed class RemoteControlTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 요청과_OFFER_알림이_권한_프로세스에서_화면으로_전해진다()
+    {
+        Assert.True(await Control.StartAsync(Rig.Request()));
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Discover));
+        await _rig.Until(() => _rig.Activity.Count == 2);
+        Assert.Equal([new DhcpActivity(DhcpActivityKind.Discover, Rig.Device), new DhcpActivity(DhcpActivityKind.Offer, Rig.Device)],
+            _rig.Activity);
+        await Control.StopAsync();
+    }
+
+    [Fact]
     public async Task Dispose는_중지와_복원을_기다린다()
     {
         Assert.True(await Control.StartAsync(Rig.Request()));

@@ -85,6 +85,7 @@ internal sealed class SystemAdapterProvider : IAdapterProvider
                     hasGateway, origin, address, length)
                 {
                     Addresses = addresses.Select(a => a.Item1).ToArray(),
+                    LinkSpeed = Speed(nic),
                 });
             }
             catch (Exception e) when (e is NetworkInformationException or PlatformNotSupportedException)
@@ -93,6 +94,18 @@ internal sealed class SystemAdapterProvider : IAdapterProvider
             }
         }
         return result;
+    }
+
+    private static long? Speed(NetworkInterface nic)
+    {
+        try
+        {
+            return AdapterRules.LinkSpeed(nic.OperationalStatus == OperationalStatus.Up, nic.Speed);
+        }
+        catch (Exception e) when (e is NetworkInformationException or PlatformNotSupportedException or IOException)
+        {
+            return null; // 속도를 몰라도 어댑터는 쓸 수 있다
+        }
     }
 
     private HashSet<(string, IPAddress)> LinuxDynamicAddresses()

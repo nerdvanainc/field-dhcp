@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Net;
+using SimpleDhcp.App.Services;
 using SimpleDhcp.Core;
 using SimpleDhcp.Core.Services;
 using SimpleDhcp.Core.Text;
@@ -76,6 +77,13 @@ public sealed class DeviceCardViewModel(MacAddress mac, UiText l) : CardViewMode
     internal ServiceBook Book { get; } = new();
     public ObservableCollection<ServiceViewModel> Services { get; } = [];
     public bool HasServices => Services.Count > 0;
+
+    internal Func<string> SshUser { get; init; } = () => "";
+    /// <summary>카드 메뉴의 "접속 명령 복사"에 넣는 SSH와 TELNET 명령.</summary>
+    public IReadOnlyList<string> Commands => Address is { } address
+        ? Services.Select(s => ServiceCommands.Command(address, s.Info, SshUser())).OfType<string>().ToList()
+        : [];
+    public bool HasCommands => Commands.Count > 0;
 
     internal ScanState Scan;
     internal DateTimeOffset ScannedAt;

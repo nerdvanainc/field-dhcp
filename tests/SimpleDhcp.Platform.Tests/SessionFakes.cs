@@ -183,6 +183,7 @@ internal sealed class Rig : IAsyncDisposable
     private readonly List<LeaseEvent> _leases = [];
     private readonly List<SessionNotice> _notices = [];
     private readonly List<SessionError> _errors = [];
+    private readonly List<DhcpActivity> _activity = [];
 
     public Rig()
     {
@@ -212,6 +213,7 @@ internal sealed class Rig : IAsyncDisposable
         control.LeaseChanged += e => { lock (_leases) _leases.Add(e); };
         control.Notice += n => { lock (_notices) _notices.Add(n); };
         control.Error += e => { lock (_errors) _errors.Add(e); };
+        control.Activity += a => { lock (_activity) _activity.Add(a); };
     }
 
     public IReadOnlyList<SessionState> States { get { lock (_states) return _states.ToArray(); } }
@@ -221,6 +223,7 @@ internal sealed class Rig : IAsyncDisposable
     public IReadOnlyList<string> Errors { get { lock (_errors) return _errors.Select(n => n.Code).ToArray(); } }
     public IReadOnlyList<SessionError> ErrorList { get { lock (_errors) return _errors.ToArray(); } }
     public FakeTransport Transport => Transports[^1];
+    public IReadOnlyList<DhcpActivity> Activity { get { lock (_activity) return _activity.ToArray(); } }
 
     public static SessionRequest Request(bool unverified = false, bool connected = false, string server = "192.168.100.1", int prefix = 24)
         => new(Sample.WinId, DhcpConfigRules.CreateDefault(IPAddress.Parse(server), prefix), [], unverified, connected);

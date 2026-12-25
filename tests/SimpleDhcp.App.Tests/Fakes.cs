@@ -19,6 +19,9 @@ internal sealed class FakeControl : IServerControl
     public event Action<LeaseEvent>? LeaseChanged;
     public event Action<SessionNotice>? Notice;
     public event Action<SessionError>? Error;
+    public event Action<DhcpActivity>? Activity;
+
+    public void Seen(DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(new DhcpActivity(kind, mac));
 
     public readonly List<SessionRequest> Starts = [];
     public readonly List<IReadOnlyDictionary<MacAddress, IPAddress>> Reservations = [];
@@ -144,6 +147,18 @@ internal sealed class FakeSound : INoticeSound
     public void Play() => Played++;
 }
 
+internal sealed class FakeTerminal : ITerminal
+{
+    public readonly List<(ServiceKind Kind, IPAddress Address, int Port, TerminalSettings Settings)> Opened = [];
+    public TerminalError Result;
+
+    public TerminalError Open(ServiceKind kind, IPAddress address, int port, TerminalSettings settings)
+    {
+        Opened.Add((kind, address, port, settings));
+        return Result;
+    }
+}
+
 internal sealed class Harness
 {
     public static readonly MacAddress MacA = new(0x7CDFA1000001), MacB = new(0xB827EB000002);
@@ -164,13 +179,13 @@ internal sealed class Harness
     public readonly List<Uri> Opened = [];
     public int Dirty;
 
-    public Harness(AppData? data = null, string language = "en", Action<Harness>? before = null)
+    public Harness(AppData? data = null, string language = "en", Action<Harness>? before = null, ITerminal? terminal = null)
     {
         Data = data ?? new AppData();
         Data.Settings.Language = language;
         before?.Invoke(this);
         Vm = new MainViewModel(Data, new MainDependencies(Control, Adapters, Restore, Scan, VendorDatabase.LoadEmbedded(),
-            Time, a => a(), Sound), CultureInfo.InvariantCulture);
+            Time, a => a(), Sound, terminal), CultureInfo.InvariantCulture);
         Vm.Alert += Alerts.Add;
         Vm.DataChanged += () => Dirty++;
         Vm.Confirm = request =>

@@ -56,7 +56,7 @@ public class AppBasicsTests
     public async Task Demo_runs_without_touching_the_system()
     {
         var data = Demo.DemoData.Create(DateTimeOffset.UtcNow, "en");
-        var control = new Demo.DemoControl(TimeProvider.System, TimeSpan.Zero);
+        var control = new Demo.DemoControl(TimeProvider.System, TimeSpan.Zero, _ => Task.CompletedTask);
         var vm = new ViewModels.MainViewModel(data, new ViewModels.MainDependencies(control, new Demo.DemoAdapters(),
             new Demo.DemoRestore(), new Demo.DemoScan(TimeSpan.Zero), Core.Vendors.VendorDatabase.LoadEmbedded(),
             TimeProvider.System, a => a()), System.Globalization.CultureInfo.InvariantCulture);

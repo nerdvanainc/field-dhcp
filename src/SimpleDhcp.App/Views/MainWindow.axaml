@@ -17,6 +17,13 @@
                         <MenuItem Header="{Binding L.MenuCopyHost}" IsVisible="{Binding HasHostName}" Click="CopyHost_Click"/>
                         <MenuItem Header="{Binding L.MenuAlias}" Click="EditAlias_Click"/>
                         <MenuItem Header="{Binding L.MenuRecheck}" IsEnabled="{Binding CanRecheck}" Click="Recheck_Click"/>
+                        <MenuItem Header="{Binding L.MenuCopyCommand}" ItemsSource="{Binding Commands}" IsVisible="{Binding HasCommands}"
+                                  Click="CopyCommand_Click">
+                            <MenuItem.ItemTemplate>
+                                <!-- 문자열을 그대로 머리글로 쓰면 '_'가 단축키 표시로 사라진다 -->
+                                <DataTemplate x:DataType="x:String"><TextBlock Text="{Binding}"/></DataTemplate>
+                            </MenuItem.ItemTemplate>
+                        </MenuItem>
                         <MenuItem Header="{Binding ReserveMenuText}" Click="Reserve_Click"/>
                         <MenuItem Header="{Binding L.MenuForget}" Click="Forget_Click"/>
                     </ContextMenu>
@@ -75,7 +82,7 @@
     </Window.DataTemplates>
 
     <Panel>
-        <Grid RowDefinitions="Auto,Auto,*">
+        <Grid RowDefinitions="Auto,Auto,Auto,*">
             <Border Background="{StaticResource BgBrush}" BorderBrush="{StaticResource BorderLineBrush}" BorderThickness="0,0,0,1" Padding="14,12,14,8">
                 <StackPanel Spacing="8">
                     <Grid ColumnDefinitions="64,*,Auto">
@@ -105,8 +112,12 @@
                         <Button x:Name="StopButton" Grid.Column="7" Content="{Binding L.Stop}" MinWidth="80" HorizontalContentAlignment="Center"
                                 IsVisible="{Binding CanStop}" Click="Stop_Click"/>
                     </Grid>
-                    <TextBlock Classes="muted small" Text="{Binding SubText}" IsVisible="{Binding SubText.Length}" Margin="64,0,0,0"
-                               TextWrapping="Wrap"/>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowSubRow}">
+                        <TextBlock Classes="muted small" Text="{Binding SubText}" IsVisible="{Binding SubText.Length}" Margin="64,0,0,0"
+                                   VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        <Button x:Name="ExportButton" Grid.Column="1" Classes="outline" Content="{Binding L.Export}" Margin="8,0,0,0"
+                                IsVisible="{Binding CanExport}" Click="Export_Click"/>
+                    </Grid>
                 </StackPanel>
             </Border>
             <ScrollViewer Grid.Row="1" MaxHeight="190" HorizontalScrollBarVisibility="Disabled">
@@ -131,7 +142,11 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
-            <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
+            <!-- 연결 진단. 고정 IP 장비 찾기 단추는 작업 5에서 여기에 붙인다 -->
+            <Border x:Name="AdviceLine" Grid.Row="2" Classes="advice" Classes.info="{Binding IsAdviceInfo}" IsVisible="{Binding HasAdvice}">
+                <TextBlock x:Name="AdviceText" Text="{Binding AdviceText}" TextWrapping="Wrap"/>
+            </Border>
+            <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="0,4,0,8">
                     <ItemsControl ItemsSource="{Binding Cards}"/>
                     <TextBlock Classes="muted" Text="{Binding L.Empty}" IsVisible="{Binding IsEmpty}" Margin="18,14" TextWrapping="Wrap"/>

@@ -24,6 +24,8 @@ public sealed partial class MainViewModel
         ReadScanSettings();
         ApplyLanguage();
         RefreshReservations();
+        // 접속 명령에 사용자 이름이 들어간다
+        foreach (var card in Devices) card.Refresh();
         Changed();
         await PushReservationsAsync();
     }

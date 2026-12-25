@@ -28,6 +28,9 @@ internal static partial class AdapterRules
         return hasHardware == false && !hasGateway;
     }
 
+    /// <summary>OS는 모르는 속도를 -1이나 0으로 알린다.</summary>
+    public static long? LinkSpeed(bool up, long speed) => up && speed > 0 ? speed : null;
+
     public static bool IsEthernetOrWireless(NetworkInterfaceType type) => type is
         NetworkInterfaceType.Ethernet or NetworkInterfaceType.Ethernet3Megabit or NetworkInterfaceType.GigabitEthernet
         or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.Wireless80211;

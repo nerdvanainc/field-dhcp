@@ -29,6 +29,12 @@ internal static class Screenshots
             Save(shell.Window, File("main-stopped"));
 
             await vm.StartAsync();
+            // OFFER를 보낸 뒤 10초 동안 REQUEST가 없으면 진단 안내가 뜬다
+            for (var i = 0; i < 300 && !vm.HasAdvice; i++) await Task.Delay(100);
+            if (!vm.HasAdvice) throw new InvalidOperationException("No advice appeared");
+            await Settle();
+            Save(shell.Window, File("main-advice"));
+            shell.ReleaseDemoGrants();
             // 부여 2초 뒤의 자동 확인까지 기다린다
             await Task.Delay(3500);
             var cards = vm.Cards.OfType<DeviceCardViewModel>().ToList();
@@ -52,7 +58,7 @@ internal static class Screenshots
             await Settle();
             Save(shell.Notices!, File("notice"));
 
-            var settings = new SettingsWindow(new SettingsViewModel(vm)) { Height = 1100 };
+            var settings = new SettingsWindow(new SettingsViewModel(vm)) { Height = 1350 };
             settings.Show();
             await Settle();
             Save(settings, File("settings"));

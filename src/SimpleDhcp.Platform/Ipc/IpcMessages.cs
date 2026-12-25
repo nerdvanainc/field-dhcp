@@ -18,6 +18,7 @@ namespace SimpleDhcp.Platform;
 [JsonDerivedType(typeof(LeaseMessage), "lease")]
 [JsonDerivedType(typeof(NoticeMessage), "notice")]
 [JsonDerivedType(typeof(ErrorMessage), "error")]
+[JsonDerivedType(typeof(ActivityMessage), "activity")]
 internal abstract record IpcMessage;
 
 /// <summary>Id는 처리가 끝났다는 state 메시지의 ReplyTo로 돌아온다.</summary>
@@ -38,6 +39,7 @@ internal sealed record StateMessage(string State, int? ReplyTo, bool Ok) : IpcMe
 internal sealed record LeaseMessage(string Kind, LeaseDto? Lease, string? OtherServer) : IpcMessage;
 internal sealed record NoticeMessage(string Code, string[] Args) : IpcMessage;
 internal sealed record ErrorMessage(string Code, string[] Args) : IpcMessage;
+internal sealed record ActivityMessage(string Kind, string Mac) : IpcMessage;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -115,7 +117,7 @@ internal static class IpcConvert
         return address!;
     }
 
-    private static MacAddress Mac(string? text)
+    public static MacAddress Mac(string? text)
     {
         Require(MacAddress.TryParse(text, out var mac), "mac");
         return mac;

@@ -13,6 +13,9 @@ public sealed record AdapterInfo(
     /// <summary>어댑터의 모든 IPv4 주소. Address는 그중 대표 하나다.</summary>
     public IReadOnlyList<IPAddress> Addresses { get; init; } = [];
 
+    /// <summary>연결 속도(bit/s). 끊겼거나 모르면 null.</summary>
+    public long? LinkSpeed { get; init; }
+
     public bool HasAddress(IPAddress address) => address.Equals(Address) || Addresses.Contains(address);
 }
 

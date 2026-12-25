@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Net;
+using SimpleDhcp.App.Services;
 using SimpleDhcp.Core;
 using SimpleDhcp.Core.Dhcp;
 using SimpleDhcp.Core.Services;
@@ -34,6 +35,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         Ports = s.Ports;
         Concurrency = s.ScanConcurrency.ToString(CultureInfo.InvariantCulture);
         NotifySound = s.NotifySound;
+        SshUser = s.SshUser;
+        TerminalProgram = s.TerminalProgram;
+        TerminalArguments = s.TerminalArguments;
         LanguageIndex = s.Language switch { "ko" => 1, "en" => 2, _ => 0 };
         foreach (var (mac, address) in main.Data.Reservations.OrderBy(p => p.Value, StringComparer.Ordinal))
             Reservations.Add(new ReservationRow(L) { Mac = mac, Address = address });
@@ -49,6 +53,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string PortsHint => string.Join(",", KnownPorts.Default);
     public string Concurrency { get; set; }
     public bool NotifySound { get; set; }
+    public string SshUser { get; set; }
+    public string TerminalProgram { get; set; }
+    public string TerminalArguments { get; set; }
+    public string SshUserError { get; private set; } = "";
+    public string TerminalProgramError { get; private set; } = "";
+    public string TerminalArgumentsError { get; private set; } = "";
     public int LanguageIndex { get; set; }
     public IReadOnlyList<string> Languages => [L.SetAuto, "한국어", "English"];
     public ObservableCollection<ReservationRow> Reservations { get; } = [];
@@ -80,8 +90,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         PortsError = ports.Length == 0 || KnownPorts.TryParseList(ports, out _) ? "" : L.ErrPorts;
         var reservations = new Dictionary<string, string>();
         ReservationError = CheckReservations(reservations);
+        var user = SshUser.Trim();
+        SshUserError = Core.Services.SshUser.IsValid(user) ? "" : L.ErrSshUser;
+        var program = TerminalProgram.Trim();
+        // 상대 경로는 어느 폴더의 파일인지 알 수 없어 받지 않는다
+        TerminalProgramError = program.IndexOfAny(['/', '\\']) < 0 || Path.IsPathFullyQualified(program) ? "" : L.ErrTerminalProgram;
+        var arguments = TerminalArguments.Trim();
+        TerminalArgumentsError = TerminalCommands.Split(arguments) is not null && (arguments.Length == 0 || program.Length > 0)
+            ? "" : L.ErrTerminalArgs;
 
-        var ok = new[] { PoolError, LeaseError, ConcurrencyError, DnsError, PortsError, ReservationError }.All(e => e.Length == 0);
+        var ok = new[] { PoolError, LeaseError, ConcurrencyError, DnsError, PortsError, ReservationError,
+            SshUserError, TerminalProgramError, TerminalArgumentsError }.All(e => e.Length == 0);
         if (!ok)
         {
             StatusText = "";
@@ -98,6 +117,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.Ports = ports;
         s.ScanConcurrency = concurrency;
         s.NotifySound = NotifySound;
+        s.SshUser = user;
+        s.TerminalProgram = program;
+        s.TerminalArguments = arguments;
         s.Language = LanguageIndex switch { 1 => "ko", 2 => "en", _ => "auto" };
         _main.Data.Reservations = reservations;
         _ = _main.SettingsSavedAsync();

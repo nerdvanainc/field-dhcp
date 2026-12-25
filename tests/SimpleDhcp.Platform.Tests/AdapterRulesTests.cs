@@ -13,6 +13,15 @@ public class AdapterRulesTests
     public void 주소_출처(string? address, bool dhcp, AddressOrigin expected)
         => Assert.Equal(expected, AdapterRules.Origin(address is null ? null : IPAddress.Parse(address), dhcp));
 
+    [Theory]
+    [InlineData(true, 100_000_000L, 100_000_000L)]
+    [InlineData(true, 1_000_000_000L, 1_000_000_000L)]
+    [InlineData(true, -1L, null)]
+    [InlineData(true, 0L, null)]
+    [InlineData(false, 100_000_000L, null)]
+    public void 링크_속도는_연결된_때의_양수만_쓴다(bool up, long speed, long? expected)
+        => Assert.Equal(expected, AdapterRules.LinkSpeed(up, speed));
+
     [Fact]
     public void 대표_주소는_DHCP_고정_링크로컬_순서다()
     {

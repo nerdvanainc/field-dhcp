@@ -28,6 +28,7 @@ internal sealed class AppShell
     private readonly SingleInstance? _instance;
     private readonly List<IDisposable> _owned = new();
 
+    private readonly TaskCompletionSource _demoGrant = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IServerControl _control = null!;
     private MainViewModel _vm = null!;
     private MainWindow _window = null!;
@@ -103,11 +104,15 @@ internal sealed class AppShell
         var data = DemoData.Create(time.GetUtcNow(), language);
         var screenshot = _options.ScreenshotFolder is not null;
         var step = TimeSpan.FromMilliseconds(screenshot ? 50 : 600);
-        _control = new DemoControl(time, step);
+        // 데모 첫 부여 전에 "OFFER에 답이 없음" 안내가 뜰 만큼 기다린다. 캡처는 화면을 찍은 뒤에 풀어 준다
+        _control = new DemoControl(time, step, screenshot
+            ? cancel => _demoGrant.Task.WaitAsync(cancel)
+            : cancel => Task.Delay(TimeSpan.FromSeconds(13), time, cancel));
         _pinger = new DemoPinger();
         _vm = new MainViewModel(data, new MainDependencies(_control, new DemoAdapters(), new DemoRestore(),
             new DemoScan(step), VendorDatabase.LoadEmbedded(), time, Post,
             screenshot ? null : PlatformServices.CreateNoticeSound(Sound())), CultureInfo.CurrentUICulture);
+        // 데모는 터미널을 띄우지 않고 접속 명령을 복사한다
     }
 
     private void Compose(TimeProvider time)
@@ -119,8 +124,8 @@ internal sealed class AppShell
         _control = PlatformServices.CreateServerControl();
         _pinger = PlatformServices.CreatePinger();
         _vm = new MainViewModel(data, new MainDependencies(_control, adapters, PlatformServices.CreateRestoreStore(),
-            new TcpPortScan(), VendorDatabase.LoadEmbedded(), time, Post, PlatformServices.CreateNoticeSound(Sound())),
-            CultureInfo.CurrentUICulture);
+            new TcpPortScan(), VendorDatabase.LoadEmbedded(), time, Post, PlatformServices.CreateNoticeSound(Sound()),
+            SystemTerminal.Create()), CultureInfo.CurrentUICulture);
         _saver = new DataSaver(data.Clone, store.Save, ok =>
         {
             if (!ok && !_finished && !store.LastLoadFailed) _vm.Report("app.save-failed");
@@ -275,6 +280,9 @@ internal sealed class AppShell
     internal MainViewModel Model => _vm;
     internal MainWindow Window => _window;
     internal PingViewModel CreatePing(DeviceCardViewModel card) => _pings.Create(card);
+
+    /// <summary>캡처에서 진단 안내를 찍은 뒤 데모 장비에 IP를 주기 시작한다.</summary>
+    internal void ReleaseDemoGrants() => _demoGrant.TrySetResult();
 
     internal void ShowNoticeSample(DeviceAlert alert) => ShowAlert(alert);
     internal NoticeWindow? Notices => _notices;
