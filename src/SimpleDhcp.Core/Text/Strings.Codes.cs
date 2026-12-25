@@ -60,6 +60,7 @@ public static partial class Strings
         ("config.pool-server", ("부여 범위에 PC의 IP가 있습니다", "the pool includes the PC address")),
         ("config.pool-size", ("부여 범위가 너무 큽니다(최대 4096개)", "the pool is too large (4096 at most)")),
         ("config.lease-time", ("임대 시간이 올바르지 않습니다", "the lease time is invalid")),
+        ("config.boot-file", ("부팅 파일 이름은 영문, 숫자, 기호로 127자까지 쓸 수 있습니다", "the boot file name must be 1 to 127 printable ASCII characters")),
         ("config.dns", ("DNS 주소가 올바르지 않습니다", "a DNS address is invalid")),
         ("config.reservation-mac", ("예약의 MAC이 올바르지 않습니다", "a reservation has an invalid MAC")),
         ("config.reservation-subnet", ("예약 IP가 PC의 대역 밖입니다", "a reserved address is outside the subnet")),
