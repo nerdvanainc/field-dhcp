@@ -150,3 +150,13 @@ public interface IArpProbe : IDisposable
     /// <summary>주소에 응답하는 장비의 MAC. 없거나 확인하지 못하면 null. 500ms 안에 돌아온다.</summary>
     Task<MacAddress?> ProbeAsync(IPAddress address, CancellationToken cancel);
 }
+
+/// <summary>어댑터 하나의 ARP 듣기. ARP만 받으며 저장하지 않는다.</summary>
+public interface IArpListener : IAsyncDisposable
+{
+    /// <summary>이더넷 프레임. 한 번만 부른다. 수집이 끊기면 예외로 끝난다.</summary>
+    IAsyncEnumerable<byte[]> ReceiveAsync(CancellationToken c);
+}
+
+/// <summary>PC의 IPv4 주소 하나와 그 대역. 어댑터 종류를 가리지 않는다.</summary>
+public sealed record PcSubnet(string AdapterId, string Name, IPAddress Address, int PrefixLength);

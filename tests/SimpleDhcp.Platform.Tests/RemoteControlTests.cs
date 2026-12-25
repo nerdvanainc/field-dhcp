@@ -104,6 +104,54 @@ public sealed class RemoteControlTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 훑기와_연결과_발견이_권한_프로세스를_거친다()
+    {
+        Assert.False(await Control.ConnectStaticAsync(Sample.WinId, IPAddress.Parse("10.0.0.5")));
+        Assert.True(await Control.StartAsync(Rig.Request()));
+        _rig.Network.Hosts["10.0.1.7"] = Arp.Fixed;
+
+        Assert.True(await Control.FindStaticAsync(Sample.WinId, ["10.0.1.0/24"]));
+        await _rig.Until(() => _rig.Found.Count == 1 && _rig.Progress.Count == 2);
+        Assert.Equal((Sample.WinId, new StaticDevice(Arp.Fixed, IPAddress.Parse("10.0.1.7"))), _rig.Found[0]);
+        Assert.Equal([new(1, 1, "10.0.1.0/24", false), new FindProgress(1, 1, null, true)], _rig.Progress);
+        Assert.True(await Control.ConnectStaticAsync(Sample.WinId, IPAddress.Parse("10.0.1.7")));
+        Assert.Single(_rig.Addresses.Temps);
+        Assert.False(await Control.FindStaticAsync(Sample.WinId, ["192.0.2.0/24"]));
+        Assert.False(await Control.FindStaticAsync(Sample.WinId, [.. Enumerable.Repeat("10.0.0.0/24", 33)]));
+        await _rig.Until(() => _rig.Errors.Count(e => e == ErrorCodes.FindInvalid) == 2);
+
+        await Control.StopAsync();
+        Assert.Empty(_rig.Addresses.Temps);
+        Assert.Empty(_rig.Store.Entries);
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("token")]
+    [InlineData("stop")]
+    [InlineData("disconnect")]
+    public async Task 훑는_중에도_취소와_중지가_바로_처리되고_임시_IP가_남지_않는다(string how)
+    {
+        Assert.True(await Control.StartAsync(Rig.Request()));
+        _rig.Network.Hang = true;
+        using var cancel = new CancellationTokenSource();
+        var find = Control.FindStaticAsync(Sample.WinId, ["10.0.0.0/24"], cancel.Token);
+        await _rig.Network.Hanging.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(_rig.Addresses.Temps);
+
+        switch (how)
+        {
+            case "cancel": await Control.CancelFindAsync(Sample.WinId).WaitAsync(TimeSpan.FromSeconds(5)); break;
+            case "token": await cancel.CancelAsync(); break;
+            case "stop": await Control.StopAsync().WaitAsync(TimeSpan.FromSeconds(5)); break;
+            case "disconnect": await Control.DisposeAsync(); break;
+        }
+
+        Assert.False(await find.WaitAsync(TimeSpan.FromSeconds(5)));
+        await _rig.Until(() => _rig.Addresses.Temps.Count == 0);
+    }
+
+    [Fact]
     public async Task Dispose는_중지와_복원을_기다린다()
     {
         Assert.True(await Control.StartAsync(Rig.Request()));

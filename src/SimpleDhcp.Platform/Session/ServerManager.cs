@@ -35,6 +35,8 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed;
+    public event Action<string, StaticDevice>? StaticDeviceFound;
+    public event Action<string, FindProgress>? FindProgressChanged;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -140,7 +142,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
             if (DhcpConfigRules.Validate(config) is null)
             {
                 var other = _sessions.Values.FirstOrDefault(s => s != session && s.ClaimedName is not null
-                    && Ipv4.Overlaps(config.ServerAddress, config.PrefixLength, s.Config.ServerAddress, s.Config.PrefixLength));
+                    && Uses(s, config.ServerAddress, config.PrefixLength));
                 if (other is not null)
                     throw new StartFailure(ErrorCodes.SubnetOverlap, other.ClaimedName!,
                         $"{other.Config.ServerAddress}/{other.Config.PrefixLength.ToString(CultureInfo.InvariantCulture)}");
@@ -262,6 +264,57 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
         foreach (var session in targets) ok &= session.SetReservations(reservations);
         return Task.FromResult(ok);
     }
+
+    public Task<bool> FindStaticAsync(string adapterId, IReadOnlyList<string> subnets, CancellationToken cancel = default)
+    {
+        if (Static(adapterId) is { } work) return work.FindAsync(subnets, cancel);
+        Raise(adapterId, new SessionError(ErrorCodes.StaticNotRunning, []));
+        return Task.FromResult(false);
+    }
+
+    public Task CancelFindAsync(string adapterId, CancellationToken cancel = default)
+    {
+        Static(adapterId)?.CancelFind();
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> ConnectStaticAsync(string adapterId, IPAddress device, int prefix = 24, CancellationToken cancel = default)
+    {
+        if (Static(adapterId) is { } work) return work.ConnectAsync(device, prefix, cancel);
+        Raise(adapterId, new SessionError(ErrorCodes.StaticNotRunning, []));
+        return Task.FromResult(false);
+    }
+
+    private StaticWork? Static(string adapterId)
+    {
+        lock (_gate) return _sessions.GetValueOrDefault(adapterId)?.Static;
+    }
+
+    /// <summary>
+    /// 임시 IP를 넣을 대역을 잡는다. 다른 어댑터의 주소나 다른 서버의 대역과 겹치면 그 어댑터 이름을 돌려준다.
+    /// 확인과 예약을 함께 해 두 어댑터가 같은 대역을 잡지 않게 한다.
+    /// </summary>
+    internal string? ReserveSubnet(ServerSession session, IPAddress address, int prefix, IReadOnlyList<PcSubnet> others)
+    {
+        lock (_gate)
+        {
+            var server = _sessions.Values.FirstOrDefault(s => s != session && s.ClaimedName is not null
+                && Uses(s, address, prefix));
+            var name = server?.ClaimedName ?? others.FirstOrDefault(o => o.PrefixLength is > 0 and <= 32
+                && Ipv4.Overlaps(address, prefix, o.Address, o.PrefixLength))?.Name;
+            if (name is null) session.TemporarySubnets.Add((address, prefix));
+            return name;
+        }
+    }
+
+    internal void ReleaseSubnet(ServerSession session, IPAddress address, int prefix)
+    {
+        lock (_gate) session.TemporarySubnets.Remove((address, prefix));
+    }
+
+    private static bool Uses(ServerSession session, IPAddress address, int prefix)
+        => Ipv4.Overlaps(address, prefix, session.Config.ServerAddress, session.Config.PrefixLength)
+           || session.TemporarySubnets.Any(t => Ipv4.Overlaps(address, prefix, t.Address, t.Prefix));
 
     public async Task<bool> RestoreAsync(CancellationToken cancel = default)
     {
@@ -401,6 +454,10 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     internal void Raise(string adapterId, DhcpActivity activity) => Invoke(() => Activity?.Invoke(adapterId, activity));
 
     internal void Raise(string adapterId, IPAddress device) => Invoke(() => TimeServed?.Invoke(adapterId, device));
+
+    internal void Raise(string adapterId, StaticDevice device) => Invoke(() => StaticDeviceFound?.Invoke(adapterId, device));
+
+    internal void Raise(string adapterId, FindProgress progress) => Invoke(() => FindProgressChanged?.Invoke(adapterId, progress));
 
     internal void Raise(string? adapterId, SessionNotice notice) => Invoke(() => Notice?.Invoke(adapterId, notice));
 

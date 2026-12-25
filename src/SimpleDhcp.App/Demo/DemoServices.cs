@@ -57,6 +57,13 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed { add { } remove { } }
+    public event Action<string, StaticDevice>? StaticDeviceFound { add { } remove { } }
+    public event Action<string, FindProgress>? FindProgressChanged { add { } remove { } }
+    public Task<bool> FindStaticAsync(string adapterId, IReadOnlyList<string> subnets, CancellationToken cancel = default)
+        => Task.FromResult(false);
+    public Task CancelFindAsync(string adapterId, CancellationToken cancel = default) => Task.CompletedTask;
+    public Task<bool> ConnectStaticAsync(string adapterId, IPAddress device, int prefix = 24, CancellationToken cancel = default)
+        => Task.FromResult(false);
     public event Action<string?, SessionNotice>? Notice { add { } remove { } }
     public event Action<string?, SessionError>? Error { add { } remove { } }
 
