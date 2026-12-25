@@ -95,9 +95,9 @@ As of 2026-12-25.
 
 - Checked on Windows 11 with an early version of the command line test tool (`tools/DhcpCli`): adding and removing the temporary address, giving an address to one Raspberry Pi, the SSH port check, the DHCP firewall rule, refusing to start when another DHCP server is present, staying up across a link drop, and restoring after the window-side process was killed. [Records, in Korean](docs/2026-12-25/)
 - The published executables were run with `--demo` screen capture on Windows 11 and on WSL2 (Ubuntu 22.04). That WSL had no Korean font, so Korean text showed as boxes.
-- Checked on Windows 11 with the graphical program and one Raspberry Pi: starting, giving an address and showing the notice, the SSH port check, lease renewal, stopping, and restoring after its processes were killed. [Records, in Korean](docs/2026-12-25/)
+- Checked on Windows 11 with the graphical program and one Raspberry Pi: starting, giving an address and showing the notice, the SSH port check, lease renewal, stopping, restoring after its processes were killed, finding and connecting to a static IP device, TFTP in both directions, and the time server. [Records, in Korean](docs/2026-12-25/)
 - Checked on a virtual LAN inside WSL2 with the test tool and real DHCP clients: granting, renewing and releasing a lease, a device reboot, restoring after a stop and after a forced kill, and refusing to start when another DHCP server is present. [Records, in Korean](docs/2026-12-25/)
-- Not yet checked: the rest of the graphical program (link drops, for example), two adapters, static device search, TFTP, the time server, opening terminals, and **anything on a real Linux machine**. These are covered only by automated tests (fake adapters and servers, loopback) and the demo screens.
+- Not yet checked: the rest of the graphical program (link drops, for example), two adapters, an actual network boot, opening terminals, and **anything on a real Linux machine**. These are covered only by automated tests (fake adapters and servers, loopback) and the demo screens.
 
 ## Known limitations
 
