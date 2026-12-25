@@ -77,11 +77,7 @@ public sealed class AppSettings
 
     public IReadOnlyList<int> PortList() => KnownPorts.TryParseList(Ports, out var ports) ? ports : KnownPorts.Default;
 
-    internal static List<string> DefaultStaticSubnets() =>
-    [
-        "192.168.0.0/24", "192.168.1.0/24", "192.168.2.0/24", "192.168.10.0/24", "192.168.100.0/24",
-        "192.168.219.0/24", "10.0.0.0/24", "10.0.1.0/24", "10.10.10.0/24", "172.16.0.0/24",
-    ];
+    internal static List<string> DefaultStaticSubnets() => [.. Arp.StaticSubnets.Default];
 }
 
 /// <summary>Lease의 저장 형식.</summary>

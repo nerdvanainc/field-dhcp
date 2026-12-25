@@ -44,6 +44,22 @@ public static partial class Strings
         ("error.time-firewall-failed", ("시간 서버의 방화벽 규칙을 추가하지 못해 시간 서버를 끄고 계속합니다.", "Could not add the time server's firewall rule, so the time server is off.")),
         ("error.time-server-failed", ("시간 서버에 문제가 생겨 시간 서버를 끄고 계속합니다.", "The time server failed and is off. DHCP keeps running.")),
 
+        ("error.listen-failed", ("장비의 ARP를 듣지 못합니다. 서버는 계속 동작하며 [고정 IP 장비 찾기]는 쓸 수 있습니다.", "Cannot listen for devices. The server keeps running and static IP search still works.")),
+        ("error.static-not-running", ("서버가 동작 중일 때만 할 수 있습니다.", "This is available only while the server is running.")),
+        ("error.find-busy", ("이미 장비를 찾는 중입니다.", "A device search is already running.")),
+        ("error.find-invalid", ("훑을 대역이 올바르지 않습니다. 사설 주소의 /24 대역을 32개까지 지정할 수 있습니다.", "Invalid subnet list. Use up to 32 private /24 subnets.")),
+        ("error.find-failed", ("장비 찾기에 실패했습니다.", "The device search failed.")),
+        ("error.connect-invalid", ("이 주소에는 연결할 수 없습니다: {0}", "Cannot connect to this address: {0}")),
+        ("error.connect-overlap", ("{0}의 대역과 겹쳐 연결할 수 없습니다: {1}", "Cannot connect: {1} overlaps with {0}.")),
+        ("error.connect-limit", ("연결용 임시 IP는 어댑터마다 {0}개까지입니다.", "At most {0} temporary connection addresses per adapter.")),
+        ("error.connect-failed", ("장비에 연결할 임시 IP를 추가하지 못했습니다.", "Could not add a temporary address for the device.")),
+        ("error.temporary-remove-failed", ("임시 IP {0}을(를) 지우지 못했습니다. 서버를 중지하면 다시 지웁니다.", "Could not remove the temporary address {0}. It is removed again when the server stops.")),
+
+        ("notice.find-skipped-overlap", ("{0} 대역은 {1}이(가) 쓰고 있어 건너뛰었습니다.", "Skipped {0}: it is used by {1}.")),
+        ("notice.find-skipped-failed", ("{0} 대역은 임시 IP를 만들지 못해 건너뛰었습니다.", "Skipped {0}: could not add a temporary address.")),
+        ("notice.static-address-added", ("장비 {1}에 연결하려고 PC에 임시 IP {0}을(를) 추가했습니다.", "Added the temporary address {0} to reach {1}.")),
+        ("notice.static-device-limit", ("발견한 장비가 {0}개를 넘어 더는 알리지 않습니다.", "More than {0} devices were seen; no more are reported.")),
+
         ("notice.time-service-stopped", ("Windows 시간 서비스를 잠시 멈췄습니다. 서버를 중지하면 다시 시작합니다.", "The Windows Time service is paused while the server runs. It starts again when you stop the server.")),
         ("notice.time-service-restarted", ("Windows 시간 서비스를 다시 시작했습니다.", "The Windows Time service was started again.")),
 

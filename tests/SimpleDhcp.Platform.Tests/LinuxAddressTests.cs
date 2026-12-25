@@ -69,6 +69,28 @@ public class LinuxAddressTests
         public LinuxAddressConfigurator Create(bool nmcli = true) => new(Runner, Ip, nmcli ? Nmcli : null);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Sample.Uuid)]
+    public async Task 임시_IP만_든_항목의_복원은_사용자의_주소와_연결을_건드리지_않는다(string? active)
+    {
+        var linux = new FakeLinux { Active = active };
+        linux.Addresses.Add(("192.0.2.5/24", null));
+        var configurator = linux.Create();
+        var saved = await configurator.CaptureAsync(Eth, default);
+        await configurator.AddTemporaryAsync(Eth, IPAddress.Parse("10.0.0.250"), 24, default);
+        linux.Runner.Calls.Clear();
+
+        // 강제 종료 뒤의 새 프로세스. 서버가 항목에서 원래 연결을 뺀 상태다
+        await linux.Create().RestoreAsync(saved with
+        {
+            PreviousConnection = null, Addresses = [new AddedAddress(IPAddress.Parse("10.0.0.250"), 24)],
+        }, default);
+
+        Assert.Equal("192.0.2.5/24", Assert.Single(linux.Addresses).Address);
+        Assert.DoesNotContain(linux.Runner.Calls, c => c.Contains(" up ") || c.Contains("connection delete"));
+    }
+
     private static AdapterInfo Eth => Sample.Adapter("eth0");
 
     [Fact]

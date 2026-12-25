@@ -53,6 +53,24 @@ public class WindowsAddressTests
     });
 
     [Fact]
+    public async Task 강제_종료_뒤_복원_파일의_임시_IP를_새_프로세스가_지운다()
+    {
+        using var dir = new TempDir();
+        var temporary = IPAddress.Parse("10.0.0.250");
+        var first = Create();
+        var saved = await first.CaptureAsync(Sample.Adapter(), default) with { Addresses = [new AddedAddress(temporary, 24)] };
+        new RestoreStore(dir.File("restore.json")).Save(saved);
+        await first.AddTemporaryAsync(Sample.Adapter(), temporary, 24, default);
+        var users = IPAddress.Parse("10.0.0.5");
+        _api.Present.Add(users);
+
+        var store = new RestoreStore(dir.File("restore.json"));
+        await Create().RestoreAsync(Assert.Single(store.Load()), default);
+
+        Assert.Equal([users], _api.Present);
+    }
+
+    [Fact]
     public void 구조체_크기와_오프셋()
     {
         Assert.Equal(80, Marshal.SizeOf<MibUnicastIpAddressRow>());

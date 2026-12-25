@@ -27,7 +27,12 @@ public static class PlatformServices
             CreateAdapterProvider(), CreateAddressConfigurator(runner), CreateFirewall(runner),
             CreateOtherServerDetector(runner), CreatePortOwner(), CreateRestoreStore(),
             (adapter, address) => CreateTransport(adapter, address, listeners), CreateArpProbe, TimeProvider.System,
-            CreateTimeService(), CreateTimeTransport));
+            CreateTimeService(), CreateTimeTransport,
+            CreateArpListeners(), CreateSweepProbe, CreateAddressCheck())
+        {
+            PcSubnets = ReadPcSubnets,
+            PcMacs = ReadPcMacs,
+        });
     }
 
     /// <summary>
@@ -123,17 +128,59 @@ public static class PlatformServices
         throw Unsupported();
     }
 
-    /// <summary>PC의 모든 랜 MAC. 다른 어댑터를 거쳐 되돌아온 자신의 요청도 거른다.</summary>
-    private static HashSet<MacAddress> OwnMacs(AdapterInfo adapter)
+    /// <summary>ARP 듣기. Windows는 어댑터들이 수집 세션 하나를 나눠 쓴다.</summary>
+    private static Func<AdapterInfo, IArpListener> CreateArpListeners()
     {
-        var result = new HashSet<MacAddress> { adapter.Mac };
+        if (OperatingSystem.IsWindows())
+        {
+            var hub = new PktMonHub(new PktMonApi());
+            return adapter => hub.Listen(Guid.Parse(adapter.Id), adapter.Mac);
+        }
+        return adapter => OperatingSystem.IsLinux() ? new LinuxArpListener(adapter.Id) : throw Unsupported();
+    }
+
+    /// <summary>
+    /// 훑기용. 대역 하나를 한꺼번에 묻고, Windows의 SendARP는 응답이 없으면 약 3초 걸려 더 기다린다.
+    /// </summary>
+    private static IArpProbe CreateSweepProbe(AdapterInfo adapter, IPAddress source)
+        => OperatingSystem.IsWindows()
+            ? new WindowsArpProbe(address => OperatingSystem.IsWindows() ? WindowsArpProbe.SendArp(address, source) : null,
+                256, TimeSpan.FromMilliseconds(3500))
+            : CreateArpProbe(adapter, source);
+
+    /// <summary>Windows는 주소를 넣을 때 OS가 충돌을 확인한다(AddressConflictException).</summary>
+    private static Func<AdapterInfo, IPAddress, CancellationToken, Task<bool>> CreateAddressCheck()
+        => (adapter, address, cancel) => OperatingSystem.IsLinux()
+            ? LinuxArpListener.IsAddressInUseAsync(adapter, address, cancel) : Task.FromResult(false);
+
+    /// <summary>VPN처럼 어댑터 목록에 없는 것도 포함한다. 겹치는 대역에 임시 IP를 넣지 않기 위해서다.</summary>
+    private static IReadOnlyList<PcSubnet> ReadPcSubnets()
+    {
+        var result = new List<PcSubnet>();
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
         {
-            var bytes = nic.GetPhysicalAddress().GetAddressBytes();
-            if (bytes.Length == 6) result.Add(MacAddress.FromBytes(bytes));
+            if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
+            {
+                if (unicast.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                var prefix = unicast.IPv4Mask.GetAddressBytes().Sum(b => System.Numerics.BitOperations.PopCount(b));
+                result.Add(new PcSubnet(nic.Id, nic.Name, unicast.Address, prefix));
+            }
         }
         return result;
     }
+
+    private static IEnumerable<MacAddress> ReadPcMacs()
+    {
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            var bytes = nic.GetPhysicalAddress().GetAddressBytes();
+            if (bytes.Length == 6) yield return MacAddress.FromBytes(bytes);
+        }
+    }
+
+    /// <summary>PC의 모든 랜 MAC. 다른 어댑터를 거쳐 되돌아온 자신의 요청도 거른다.</summary>
+    private static HashSet<MacAddress> OwnMacs(AdapterInfo adapter) => [adapter.Mac, .. ReadPcMacs()];
 
     private static string ProgramPath()
         => Environment.ProcessPath ?? throw new InvalidOperationException("Cannot determine the program path");

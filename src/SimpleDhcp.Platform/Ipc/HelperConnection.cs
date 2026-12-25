@@ -26,6 +26,8 @@ internal static class HelperConnection
         session.Error += (id, e) => Send(new ErrorMessage(e.Code, [.. e.Args], id));
         session.Activity += (id, a) => Send(new ActivityMessage(id, a.Kind.ToString(), a.Mac.ToString()));
         session.TimeServed += (id, a) => Send(new TimeServedMessage(id, a.ToString()));
+        session.StaticDeviceFound += (id, d) => Send(new StaticDeviceMessage(id, d.Mac.ToString(), d.Address.ToString()));
+        session.FindProgressChanged += (id, p) => Send(new FindProgressMessage(id, p.Index, p.Total, p.Subnet, p.Finished));
 
         using var broken = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var writer = Task.Run(async () =>
@@ -81,6 +83,23 @@ internal static class HelperConnection
                         break;
                     case RestoreCommand restore:
                         pending.Add(ReplyAsync(restore.Id, () => session.RestoreAsync()));
+                        break;
+                    // 오래 걸리는 명령도 기다리지 않아 중지 명령이 바로 처리된다
+                    case FindStaticCommand find:
+                        var findId = IpcConvert.AdapterId(find.AdapterId);
+                        var subnets = IpcConvert.Subnets(find.Subnets);
+                        pending.Add(ReplyAsync(find.Id, () => session.FindStaticAsync(findId, subnets), findId));
+                        break;
+                    case CancelFindCommand cancelFind:
+                        var cancelId = IpcConvert.AdapterId(cancelFind.AdapterId);
+                        pending.Add(ReplyAsync(cancelFind.Id,
+                            async () => { await session.CancelFindAsync(cancelId).ConfigureAwait(false); return true; }, cancelId));
+                        break;
+                    case ConnectStaticCommand connect:
+                        var connectId = IpcConvert.AdapterId(connect.AdapterId);
+                        var device = IpcConvert.Address(connect.Address);
+                        var prefix = IpcConvert.Prefix(connect.PrefixLength);
+                        pending.Add(ReplyAsync(connect.Id, () => session.ConnectStaticAsync(connectId, device, prefix), connectId));
                         break;
                     default:
                         throw new IpcProtocolException("Unexpected message");

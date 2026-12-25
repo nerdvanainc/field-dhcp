@@ -1,5 +1,6 @@
 using System.Net;
 using SimpleDhcp.Core;
+using SimpleDhcp.Core.Arp;
 using SimpleDhcp.Core.Dhcp;
 
 namespace SimpleDhcp.Platform;
@@ -54,6 +55,8 @@ internal sealed class RemoteServerControl(
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed;
+    public event Action<string, StaticDevice>? StaticDeviceFound;
+    public event Action<string, FindProgress>? FindProgressChanged;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -135,6 +138,49 @@ internal sealed class RemoteServerControl(
             .ConfigureAwait(false);
         // 연결이 없으면 다음 시작 요청에 실려 간다
         return reply is null || await reply.WaitAsync(cancel).ConfigureAwait(false);
+    }
+
+    public async Task<bool> FindStaticAsync(string adapterId, IReadOnlyList<string> subnets, CancellationToken cancel = default)
+    {
+        // 보내면 연결이 끊길 만한 것은 여기서 거른다
+        if (subnets.Count > StaticSubnets.MaxCount || !subnets.All(IpcConvert.IsSubnetText))
+        {
+            Fail(adapterId, ErrorCodes.FindInvalid);
+            return false;
+        }
+        if (cancel.IsCancellationRequested) return false;
+        string[] list = [.. subnets];
+        var reply = await SendAsync(id => new FindStaticCommand(id, adapterId, list), launch: false, null, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (reply is null) return NotRunning(adapterId);
+        // 훑기 명령을 보낸 뒤에 걸어야 취소가 앞서 가지 않는다
+        using var registration = cancel.Register(() => _ = CancelFindAsync(adapterId));
+        return await reply.ConfigureAwait(false);
+    }
+
+    public async Task CancelFindAsync(string adapterId, CancellationToken cancel = default)
+    {
+        var reply = await SendAsync(id => new CancelFindCommand(id, adapterId), launch: false, null, cancel).ConfigureAwait(false);
+        if (reply is not null) await reply.WaitAsync(cancel).ConfigureAwait(false);
+    }
+
+    public async Task<bool> ConnectStaticAsync(string adapterId, IPAddress device, int prefix = 24, CancellationToken cancel = default)
+    {
+        if (device.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || prefix is < 0 or > 32)
+        {
+            Fail(adapterId, ErrorCodes.ConnectInvalid, device.ToString());
+            return false;
+        }
+        var address = device.ToString();
+        var reply = await SendAsync(id => new ConnectStaticCommand(id, adapterId, address, prefix), launch: false, null, cancel)
+            .ConfigureAwait(false);
+        return reply is null ? NotRunning(adapterId) : await reply.WaitAsync(cancel).ConfigureAwait(false);
+    }
+
+    private bool NotRunning(string adapterId)
+    {
+        Fail(adapterId, ErrorCodes.StaticNotRunning);
+        return false;
     }
 
     /// <summary>명령을 쓰고 응답을 기다릴 Task를 돌려준다. 보낼 곳이 없거나 그만둔 시작이면 null.</summary>
@@ -275,6 +321,13 @@ internal sealed class RemoteServerControl(
                 break;
             case TimeServedMessage served:
                 Raise(TimeServed, IpcConvert.AdapterId(served.AdapterId), IpcConvert.Address(served.Address));
+                break;
+            case StaticDeviceMessage found:
+                Raise(StaticDeviceFound, IpcConvert.AdapterId(found.AdapterId),
+                    new StaticDevice(IpcConvert.Mac(found.Mac), IpcConvert.Address(found.Address)));
+                break;
+            case FindProgressMessage progress:
+                Raise(FindProgressChanged, IpcConvert.AdapterId(progress.AdapterId), IpcConvert.ToProgress(progress));
                 break;
             case NoticeMessage notice:
                 Raise(Notice, IpcConvert.OptionalAdapterId(notice.AdapterId), new SessionNotice(notice.Code, Args(notice.Args)));

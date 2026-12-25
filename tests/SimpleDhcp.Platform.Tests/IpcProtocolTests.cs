@@ -35,6 +35,46 @@ public sealed class IpcProtocolTests
         Assert.Null(await reader.ReadAsync(None));
     }
 
+    [Fact]
+    public async Task 고정_IP_찾기_메시지가_오간다()
+    {
+        IpcMessage[] messages =
+        [
+            new FindStaticCommand(1, "a", ["10.0.0.0/24"]), new CancelFindCommand(2, "a"),
+            new ConnectStaticCommand(3, "a", "10.0.0.5", 24), new StaticDeviceMessage("a", "02:00:00:00:00:99", "10.0.0.5"),
+            new FindProgressMessage("a", 1, 2, "10.0.0.0/24", false), new FindProgressMessage("a", 2, 2, null, true),
+        ];
+        var stream = new MemoryStream();
+        var writer = new LineChannel(stream);
+        foreach (var message in messages) await writer.WriteAsync(message, None);
+        var reader = Reading(Encoding.UTF8.GetString(stream.ToArray()));
+        foreach (var message in messages)
+            Assert.Equal(message.GetType(), (await reader.ReadAsync(None))!.GetType());
+    }
+
+    [Fact]
+    public void 고정_IP_찾기_값은_개수와_범위를_본다()
+    {
+        Assert.Equal(32, IpcConvert.Subnets([.. Enumerable.Repeat("10.0.0.0/24", 32)]).Length);
+        Assert.Throws<IpcProtocolException>(() => IpcConvert.Subnets([.. Enumerable.Repeat("10.0.0.0/24", 33)]));
+        Assert.Throws<IpcProtocolException>(() => IpcConvert.Subnets([null!]));
+        Assert.Throws<IpcProtocolException>(() => IpcConvert.Subnets([new string('1', 19)]));
+        Assert.Throws<IpcProtocolException>(() => IpcConvert.Prefix(33));
+        Assert.Throws<IpcProtocolException>(() => IpcConvert.ToProgress(new("a", 2, 1, null, true)));
+        Assert.Throws<IpcProtocolException>(() => IpcConvert.ToProgress(new("a", 0, 33, null, true)));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"findStatic","id":1,"adapterId":"a"}""")]
+    [InlineData("""{"type":"findStatic","id":1,"adapterId":"a","subnets":null}""")]
+    [InlineData("""{"type":"findStatic","id":1,"adapterId":"a","subnets":[],"source":"10.0.0.1"}""")]
+    [InlineData("""{"type":"cancelFind","id":1}""")]
+    [InlineData("""{"type":"connectStatic","id":1,"adapterId":"a","address":"10.0.0.5"}""")]
+    [InlineData("""{"type":"staticDevice","adapterId":"a","address":"10.0.0.5"}""")]
+    [InlineData("""{"type":"findProgress","adapterId":"a","index":1,"total":2,"finished":false}""")]
+    public async Task 고정_IP_찾기_메시지의_모르거나_빠진_필드는_거부한다(string line)
+        => await Assert.ThrowsAsync<IpcProtocolException>(() => Reading(line + "\n").ReadAsync(None));
+
     [Theory]
     [InlineData("")]
     [InlineData("null")]

@@ -39,6 +39,12 @@ public static class ErrorCodes
         TimeServiceStopFailed = "time-service-stop-failed", TimeServiceStartFailed = "time-service-start-failed",
         TimePortInUse = "time-port-in-use", TimeFirewallFailed = "time-firewall-failed",
         TimeServerFailed = "time-server-failed";
+
+    // 고정 IP 장비 찾기(설계 9장). DHCP는 계속 동작한다
+    public const string ListenFailed = "listen-failed", StaticNotRunning = "static-not-running",
+        FindBusy = "find-busy", FindInvalid = "find-invalid", FindFailed = "find-failed",
+        ConnectInvalid = "connect-invalid", ConnectOverlap = "connect-overlap", ConnectLimit = "connect-limit",
+        ConnectFailed = "connect-failed", TemporaryRemoveFailed = "temporary-remove-failed";
 }
 
 public static class NoticeCodes
@@ -51,8 +57,38 @@ public static class NoticeCodes
         TransportRecreated = "transport-recreated", TransportRecreateFailed = "transport-recreate-failed",
         SendFailed = "send-failed", PacketFailed = "packet-failed",
         TimeServiceStopped = "time-service-stopped", TimeServiceRestarted = "time-service-restarted",
+        FindSkippedOverlap = "find-skipped-overlap", FindSkippedFailed = "find-skipped-failed",
+        StaticAddressAdded = "static-address-added", StaticDeviceLimit = "static-device-limit",
         // 아래는 화면 쪽 클라이언트가 낸다
         ElevationCancelled = "elevation-cancelled", RestorePending = "restore-pending";
+}
+
+/// <summary>듣기나 훑기로 찾은 고정 IP 장비. 서브넷 마스크는 알 수 없다.</summary>
+public sealed record StaticDevice(MacAddress Mac, IPAddress Address);
+
+/// <summary>
+/// 훑기의 진행. 대역을 시작할 때마다 Index(1부터)/Total과 Subnet("a.b.c.0/24")을 내고,
+/// 끝나면(취소와 실패 포함) Subnet이 null이고 Finished인 것을 한 번 낸다. 그때 Index는 마친 대역 수다.
+/// </summary>
+public sealed record FindProgress(int Index, int Total, string? Subnet, bool Finished);
+
+/// <summary>고정 IP 장비 찾기. 듣기는 서버가 Running인 동안 저절로 한다.</summary>
+public interface IStaticDiscovery
+{
+    /// <summary>같은 (어댑터, MAC, IP)는 서버가 도는 동안 한 번만 낸다.</summary>
+    event Action<string, StaticDevice>? StaticDeviceFound;
+    event Action<string, FindProgress>? FindProgressChanged;
+
+    /// <summary>
+    /// 대역을 차례로 훑는다. 다 훑으면 true, 취소, 중지, 거부, 실패면 false다. 어댑터마다 한 번에 하나다.
+    /// </summary>
+    /// <param name="subnets">사설 주소의 "a.b.c.0/24" 1~32개.</param>
+    Task<bool> FindStaticAsync(string adapterId, IReadOnlyList<string> subnets, CancellationToken cancel = default);
+    /// <summary>그 어댑터의 훑기를 취소한다. 임시 IP를 지운 뒤의 완료는 FindStaticAsync가 알린다.</summary>
+    Task CancelFindAsync(string adapterId, CancellationToken cancel = default);
+    /// <summary>장비와 통신할 수 있게 같은 대역의 임시 IP를 더한다. 서버를 중지할 때 지운다. 어댑터마다 8개까지.</summary>
+    /// <param name="prefix">16~30.</param>
+    Task<bool> ConnectStaticAsync(string adapterId, IPAddress device, int prefix = 24, CancellationToken cancel = default);
 }
 
 /// <summary>
@@ -60,7 +96,7 @@ public static class NoticeCodes
 /// 이벤트는 작업 스레드에서 온다. 실패는 예외가 아니라 false와 <see cref="Error"/>로 알린다.
 /// 어댑터마다 서버가 하나씩 돌며, 이벤트의 첫 인자는 어댑터 ID다. 어댑터와 관계없는 알림과 오류는 null이다.
 /// </summary>
-public interface IServerControl : IAsyncDisposable
+public interface IServerControl : IStaticDiscovery, IAsyncDisposable
 {
     /// <summary>Stopped가 아닌 어댑터들의 상태.</summary>
     IReadOnlyDictionary<string, SessionState> States { get; }

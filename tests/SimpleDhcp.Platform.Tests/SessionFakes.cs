@@ -49,6 +49,7 @@ internal sealed class FakeAdapters : IAdapterProvider
     public event Action? Changed;
     public IReadOnlyList<AdapterInfo> GetAdapters() { lock (_gate) return _list.ToArray(); }
     public void Set(params AdapterInfo[] list) { lock (_gate) _list = [.. list]; }
+    public void Update(string id, Func<AdapterInfo, AdapterInfo> change) { lock (_gate) _list = [.. _list.Select(a => a.Id == id ? change(a) : a)]; }
     public void Replace(AdapterInfo one) { lock (_gate) _list = [.. _list.Select(a => a.Id == one.Id ? one : a)]; }
     public void RaiseChanged() => Changed?.Invoke();
     public void Dispose() => Disposed = true;
@@ -61,8 +62,32 @@ internal sealed class FakeAddresses(Steps steps, FakeAdapters adapters) : IAddre
     public async Task<SavedAddress> CaptureAsync(AdapterInfo a, CancellationToken c)
     {
         await steps.DoAsync("capture", c, a.Id);
-        return new SavedAddress(a.Id, a.Name, AddressMethod.WindowsTemporary, [], null);
+        return new SavedAddress(a.Id, a.Name, Method, [], PreviousConnection);
     }
+
+    public AddressMethod Method { get; set; } = AddressMethod.WindowsTemporary;
+    public string? PreviousConnection { get; set; }
+    private readonly HashSet<(string Id, IPAddress Address)> _temps = [];
+    /// <summary>지금 PC에 남아 있는 임시 주소.</summary>
+    public IReadOnlyList<(string Id, IPAddress Address)> Temps { get { lock (_temps) return [.. _temps]; } }
+    /// <summary>추가를 시도한 주소.</summary>
+    public List<(string Id, IPAddress Address, int Prefix)> Added { get; } = [];
+    public List<IPAddress> Removed { get; } = [];
+    /// <summary>주소별로 추가에서 낼 예외.</summary>
+    public Dictionary<string, Exception> FailAdd { get; } = [];
+    /// <summary>추가하기 직전에 부른다. 그때의 복원 파일을 확인한다.</summary>
+    public Action<IPAddress>? OnAdd { get; set; }
+    /// <summary>지운 직후에 부른다.</summary>
+    public Action<IPAddress>? OnRemove { get; set; }
+
+    private void Reflect(string id, IPAddress address, bool present)
+        => adapters.Update(id, a => a with
+        {
+            Addresses = present ? [.. a.Addresses, address] : [.. a.Addresses.Where(x => !x.Equals(address))],
+        });
+
+    /// <summary>밖에서 주소가 사라진 것처럼 한다.</summary>
+    public void Lose(string id, IPAddress address) { lock (_temps) _temps.Remove((id, address)); Reflect(id, address, false); }
 
     public async Task ApplyAsync(AdapterInfo a, IPAddress address, int prefix, CancellationToken c)
     {
@@ -75,10 +100,33 @@ internal sealed class FakeAddresses(Steps steps, FakeAdapters adapters) : IAddre
         Assert.False(c.IsCancellationRequested);
         Restored = saved;
         await steps.DoAsync("restore", c, saved.AdapterId);
+        foreach (var added in saved.Addresses)
+        {
+            bool mine;
+            lock (_temps) mine = _temps.Remove((saved.AdapterId, added.Address));
+            if (mine) Reflect(saved.AdapterId, added.Address, false);
+        }
     }
 
-    public Task AddTemporaryAsync(AdapterInfo a, IPAddress address, int prefix, CancellationToken c) => throw new NotSupportedException();
-    public Task RemoveTemporaryAsync(AdapterInfo a, IPAddress address, CancellationToken c) => throw new NotSupportedException();
+    public async Task AddTemporaryAsync(AdapterInfo a, IPAddress address, int prefix, CancellationToken c)
+    {
+        OnAdd?.Invoke(address);
+        lock (Added) Added.Add((a.Id, address, prefix));
+        await steps.DoAsync("add-temp", c, a.Id);
+        if (FailAdd.TryGetValue(address.ToString(), out var e)) throw e;
+        lock (_temps) _temps.Add((a.Id, address));
+        Reflect(a.Id, address, true);
+    }
+
+    public async Task RemoveTemporaryAsync(AdapterInfo a, IPAddress address, CancellationToken c)
+    {
+        Assert.False(c.IsCancellationRequested);
+        lock (Removed) Removed.Add(address);
+        await steps.DoAsync("remove-temp", c, a.Id);
+        lock (_temps) _temps.Remove((a.Id, address));
+        Reflect(a.Id, address, false);
+        OnRemove?.Invoke(address);
+    }
 }
 
 internal sealed class FakeTimeService(Steps steps) : ITimeService
@@ -283,6 +331,54 @@ internal sealed class FakeProbe : IArpProbe
     public void Dispose() => Disposed = true;
 }
 
+internal sealed class FakeListener : IArpListener
+{
+    private readonly Channel<byte[]> _incoming = Channel.CreateUnbounded<byte[]>();
+    public bool Disposed { get; private set; }
+    public void Deliver(byte[] frame) => _incoming.Writer.TryWrite(frame);
+    public void Break() => _incoming.Writer.TryComplete(new IOException("capture stopped"));
+    public IAsyncEnumerable<byte[]> ReceiveAsync(CancellationToken c) => _incoming.Reader.ReadAllAsync(c);
+    public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+}
+
+/// <summary>훑기에 답하는 장비들.</summary>
+internal sealed class FakeNetwork
+{
+    public Dictionary<string, MacAddress> Hosts { get; } = [];
+    public List<(IPAddress Source, IPAddress Target)> Probed { get; } = [];
+    /// <summary>true면 답하지 않고 취소될 때까지 기다린다.</summary>
+    public bool Hang { get; set; }
+    public Exception? Fail { get; set; }
+    public TaskCompletionSource Hanging { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>다른 장비가 이미 쓰는 주소.</summary>
+    public HashSet<string> InUse { get; } = [];
+    /// <summary>추가한 뒤의 확인에서야 드러나는 주소.</summary>
+    public HashSet<string> InUseAfterAdd { get; } = [];
+    private readonly HashSet<string> _asked = [];
+    public bool Check(string address)
+    {
+        lock (_asked) return InUse.Contains(address) || (!_asked.Add(address) && InUseAfterAdd.Contains(address));
+    }
+    public int Count { get { lock (Probed) return Probed.Count; } }
+
+    internal sealed class Probe(FakeNetwork network, IPAddress source) : IArpProbe
+    {
+        public async Task<MacAddress?> ProbeAsync(IPAddress address, CancellationToken cancel)
+        {
+            lock (network.Probed) network.Probed.Add((source, address));
+            if (network.Fail is { } e) throw e;
+            if (network.Hang)
+            {
+                network.Hanging.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancel);
+            }
+            return network.Hosts.TryGetValue(address.ToString(), out var mac) ? mac : null;
+        }
+
+        public void Dispose() { }
+    }
+}
+
 internal sealed class FakeOwner : IPortOwner
 {
     public string? Describe(int udpPort) => "other.exe (PID 42)";
@@ -320,6 +416,15 @@ internal sealed class Rig : IAsyncDisposable
     public T[] Of<T>(string? id) { lock (Tagged) return Tagged.Where(t => t.Id == id).Select(t => t.Event).OfType<T>().ToArray(); }
     private void Tag(string? id, object e) { lock (Tagged) Tagged.Add((id, e)); }
     public Dictionary<string, FakeTransport> Latest { get; } = [];
+    public Dictionary<string, FakeListener> Listeners { get; } = [];
+    public int ListenersOpened;
+    public Exception? ListenFails { get; set; }
+    public FakeNetwork Network { get; } = new();
+    public List<PcSubnet> PcSubnets { get; } = [];
+    private readonly List<(string Id, StaticDevice Device)> _found = [];
+    public IReadOnlyList<(string Id, StaticDevice Device)> Found { get { lock (_found) return _found.ToArray(); } }
+    private readonly List<FindProgress> _progress = [];
+    public IReadOnlyList<FindProgress> Progress { get { lock (_progress) return _progress.ToArray(); } }
 
     public Rig()
     {
@@ -350,7 +455,20 @@ internal sealed class Rig : IAsyncDisposable
             var t = new FakeNtp(Steps);
             lock (Transports) Ntp[a.Id] = t;
             return t;
-        });
+        },
+        a =>
+        {
+            if (ListenFails is { } e) throw e;
+            var listener = new FakeListener();
+            lock (Transports) Listeners[a.Id] = listener;
+            Interlocked.Increment(ref ListenersOpened);
+            return listener;
+        },
+        (_, source) => new FakeNetwork.Probe(Network, source),
+        (_, address, _) => Task.FromResult(Network.Check(address.ToString())))
+    {
+        PcSubnets = () => [.. PcSubnets],
+    };
 
     public void Watch(IServerControl control)
     {
@@ -360,6 +478,8 @@ internal sealed class Rig : IAsyncDisposable
         control.Error += (id, e) => { Tag(id, e); lock (_errors) _errors.Add(e); };
         control.Activity += (id, a) => { Tag(id, a); lock (_activity) _activity.Add(a); };
         control.TimeServed += (id, a) => { lock (_served) _served.Add((id, a)); };
+        control.StaticDeviceFound += (id, d) => { lock (_found) _found.Add((id, d)); };
+        control.FindProgressChanged += (id, p) => { lock (_progress) _progress.Add(p); };
     }
 
     public IReadOnlyList<SessionState> States { get { lock (_states) return _states.ToArray(); } }

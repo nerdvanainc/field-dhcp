@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SimpleDhcp.Core;
+using SimpleDhcp.Core.Arp;
 using SimpleDhcp.Core.Dhcp;
 
 namespace SimpleDhcp.Platform;
@@ -13,6 +14,9 @@ namespace SimpleDhcp.Platform;
 [JsonDerivedType(typeof(StopCommand), "stop")]
 [JsonDerivedType(typeof(SetReservationsCommand), "setReservations")]
 [JsonDerivedType(typeof(RestoreCommand), "restore")]
+[JsonDerivedType(typeof(FindStaticCommand), "findStatic")]
+[JsonDerivedType(typeof(CancelFindCommand), "cancelFind")]
+[JsonDerivedType(typeof(ConnectStaticCommand), "connectStatic")]
 // 권한 → 화면
 [JsonDerivedType(typeof(StateMessage), "state")]
 [JsonDerivedType(typeof(ReplyMessage), "reply")]
@@ -21,6 +25,8 @@ namespace SimpleDhcp.Platform;
 [JsonDerivedType(typeof(ErrorMessage), "error")]
 [JsonDerivedType(typeof(ActivityMessage), "activity")]
 [JsonDerivedType(typeof(TimeServedMessage), "timeServed")]
+[JsonDerivedType(typeof(StaticDeviceMessage), "staticDevice")]
+[JsonDerivedType(typeof(FindProgressMessage), "findProgress")]
 internal abstract record IpcMessage;
 
 /// <summary>Id는 처리가 끝났다는 reply 메시지의 ReplyTo로 돌아온다.</summary>
@@ -37,6 +43,9 @@ internal sealed record StartCommand(
 internal sealed record StopCommand(int Id, string? AdapterId = null) : IpcCommand(Id);
 internal sealed record SetReservationsCommand(int Id, ReservationDto[] Reservations) : IpcCommand(Id);
 internal sealed record RestoreCommand(int Id) : IpcCommand(Id);
+internal sealed record FindStaticCommand(int Id, string AdapterId, string[] Subnets) : IpcCommand(Id);
+internal sealed record CancelFindCommand(int Id, string AdapterId) : IpcCommand(Id);
+internal sealed record ConnectStaticCommand(int Id, string AdapterId, string Address, int PrefixLength) : IpcCommand(Id);
 
 internal sealed record StateMessage(string AdapterId, string State) : IpcMessage;
 internal sealed record ReplyMessage(int ReplyTo, bool Ok) : IpcMessage;
@@ -46,6 +55,8 @@ internal sealed record NoticeMessage(string Code, string[] Args, string? Adapter
 internal sealed record ErrorMessage(string Code, string[] Args, string? AdapterId = null) : IpcMessage;
 internal sealed record ActivityMessage(string AdapterId, string Kind, string Mac) : IpcMessage;
 internal sealed record TimeServedMessage(string AdapterId, string Address) : IpcMessage;
+internal sealed record StaticDeviceMessage(string AdapterId, string Mac, string Address) : IpcMessage;
+internal sealed record FindProgressMessage(string AdapterId, int Index, int Total, string? Subnet, bool Finished) : IpcMessage;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -59,7 +70,7 @@ internal sealed class IpcProtocolException(string message, Exception? inner = nu
 internal static class IpcConvert
 {
     public const int MaxReservations = 256, MaxLeases = 256;
-    private const int MaxDns = 8, MaxAdapterId = 256, MaxHostName = 63, MaxBootFile = 512;
+    private const int MaxDns = 8, MaxAdapterId = 256, MaxHostName = 63, MaxBootFile = 512, MaxSubnetText = 18;
 
     public static StartCommand ToCommand(int id, SessionRequest request)
     {
@@ -125,6 +136,28 @@ internal static class IpcConvert
     }
 
     public static string? OptionalAdapterId(string? id) => id is null ? null : AdapterId(id);
+
+    /// <summary>개수와 길이만 본다. 사설 /24인지는 서버가 판정해 오류 코드로 알린다.</summary>
+    public static string[] Subnets(string[] subnets)
+    {
+        Require(subnets.Length <= StaticSubnets.MaxCount && subnets.All(IsSubnetText), "subnets");
+        return subnets;
+    }
+
+    public static bool IsSubnetText(string? text) => text is { Length: <= MaxSubnetText };
+
+    public static int Prefix(int prefix)
+    {
+        Require(prefix is >= 0 and <= 32, "prefixLength");
+        return prefix;
+    }
+
+    public static FindProgress ToProgress(FindProgressMessage m)
+    {
+        Require(m.Index >= 0 && m.Index <= m.Total && m.Total <= StaticSubnets.MaxCount
+            && (m.Subnet is null || IsSubnetText(m.Subnet)), "findProgress");
+        return new FindProgress(m.Index, m.Total, m.Subnet, m.Finished);
+    }
 
     /// <summary>"10.1" 같은 줄임 표기는 받지 않는다.</summary>
     public static IPAddress Address(string? text)

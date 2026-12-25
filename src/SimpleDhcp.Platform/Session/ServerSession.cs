@@ -15,7 +15,16 @@ public sealed record SessionDependencies(
     Func<AdapterInfo, IPAddress, IDhcpTransport> CreateTransport,
     Func<AdapterInfo, IPAddress, IArpProbe> CreateArpProbe,
     TimeProvider Time, ITimeService TimeService,
-    Func<AdapterInfo, IPAddress, INtpTransport> CreateTimeTransport);
+    Func<AdapterInfo, IPAddress, INtpTransport> CreateTimeTransport,
+    Func<AdapterInfo, IArpListener> CreateArpListener,
+    Func<AdapterInfo, IPAddress, IArpProbe> CreateSweepProbe,
+    Func<AdapterInfo, IPAddress, CancellationToken, Task<bool>> IsAddressInUse)
+{
+    /// <summary>어댑터 목록에 없는 것(VPN 등)까지 포함한 PC의 모든 대역.</summary>
+    public Func<IReadOnlyList<PcSubnet>> PcSubnets { get; init; } = () => [];
+    /// <summary>어댑터 목록에 없는 것까지 포함한 PC의 MAC.</summary>
+    public Func<IEnumerable<MacAddress>> PcMacs { get; init; } = () => [];
+}
 
 /// <summary>
 /// 어댑터 하나의 서버. 한 번 시작해서 끝나면 버린다.
@@ -63,6 +72,8 @@ internal sealed class ServerSession
         public SavedAddress? Saved;
         public bool FirewallOpened;
         public bool Running;
+        /// <summary>고정 IP 장비 찾기. Running이 될 때 만든다.</summary>
+        public StaticWork? Static;
 
         /// <summary>같은 망 검사. 시작이 끝날 때까지 지켜본다.</summary>
         public NetworkProbes.Watch? Watch;
@@ -100,6 +111,12 @@ internal sealed class ServerSession
     public DhcpServerConfig Config => _run.Request.Config with { Reservations = _run.Reservations };
     public CancellationToken CancelToken { get; }
 
+    /// <summary>훑기와 [연결]로 쓰는 임시 대역. 관리자가 잠금 안에서 쓴다.</summary>
+    public List<(IPAddress Address, int Prefix)> TemporarySubnets { get; } = [];
+
+    /// <summary>Running일 때만 있다.</summary>
+    public StaticWork? Static => _state == SessionState.Running ? _run.Static : null;
+
     /// <summary>대역 검사를 통과해 자리를 잡았을 때의 어댑터 이름. 차례를 기다리는 동안은 null. 관리자가 잠금 안에서 쓴다.</summary>
     public string? ClaimedName { get; set; }
 
@@ -125,7 +142,10 @@ internal sealed class ServerSession
             CheckSameNetwork(run);
 
             run.Running = true;
+            run.Static = new StaticWork(host, deps, this, run.Adapter, run.Saved, run.Owned,
+                () => run.Engine?.Leases ?? []);
             SetState(SessionState.Running);
+            run.Static.StartListener(FindAdapter(run) ?? run.Adapter);
             StartPump(run);
             StartTimePump(run);
             deps.Adapters.Changed += OnAdaptersChanged;
@@ -619,6 +639,7 @@ internal sealed class ServerSession
             }
             run.LinkDown = true;
             run.TimeStale = true;
+            run.Static?.LinkLost();
             return;
         }
         if (run.LinkDown) Tell(NoticeCodes.LinkUp, adapter.Name);
@@ -658,6 +679,7 @@ internal sealed class ServerSession
         }
 
         await ReconcileTimeAsync(run, adapter, token).ConfigureAwait(false);
+        if (run.Static is { } work) await work.ReconcileAsync(adapter, token).ConfigureAwait(false);
 
         if (adapter.Index == run.Index && run.Transport is not null) return;
         await CloseTransportAsync(run).ConfigureAwait(false);
@@ -709,6 +731,12 @@ internal sealed class ServerSession
         deps.Adapters.Changed -= OnAdaptersChanged;
         await run.Monitor.CancelAsync().ConfigureAwait(false);
         if (run.Supervisor is not null) await run.Supervisor.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // 임시 IP를 쓰는 일이 모두 그친 뒤에 되돌린다
+        if (run.Static is { } work)
+        {
+            await work.CloseAsync().ConfigureAwait(false);
+            run.Saved = work.Entry;
+        }
         await CloseTransportAsync(run).ConfigureAwait(false);
         await CloseTimeTransportAsync(run).ConfigureAwait(false);
 
@@ -771,6 +799,7 @@ internal sealed class ServerSession
         lock (_gate)
             // 잠금 안에서 취소의 뒤 작업이 돌지 않게 한다
             if (!_ended) _ = _run.Start.CancelAsync();
+        _run.Static?.Cancel();
     }
 
     public async Task StopAsync()
