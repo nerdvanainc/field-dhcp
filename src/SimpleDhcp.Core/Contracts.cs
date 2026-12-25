@@ -22,7 +22,11 @@ public sealed record AdapterInfo(
 /// <summary>DHCP 서버 설정. 범위의 양 끝 주소를 포함한다.</summary>
 public sealed record DhcpServerConfig(
     IPAddress ServerAddress, int PrefixLength, IPAddress PoolFirst, IPAddress PoolLast, TimeSpan LeaseTime,
-    bool SendGateway, IReadOnlyList<IPAddress> DnsServers, IReadOnlyDictionary<MacAddress, IPAddress> Reservations);
+    bool SendGateway, IReadOnlyList<IPAddress> DnsServers, IReadOnlyDictionary<MacAddress, IPAddress> Reservations)
+{
+    /// <summary>네트워크 부팅용 파일 이름. 있으면 DHCP 응답에 서버 주소와 함께 넣는다.</summary>
+    public string? BootFile { get; init; }
+}
 
 /// <summary>장비에 준 IP. 만료된 뒤에도 같은 IP를 다시 주기 위해 기억한다.</summary>
 public sealed record Lease(MacAddress Mac, IPAddress Address, string? HostName, DateTimeOffset GrantedAt, DateTimeOffset ExpiresAt);

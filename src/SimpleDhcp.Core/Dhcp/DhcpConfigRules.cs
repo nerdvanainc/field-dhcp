@@ -6,6 +6,8 @@ namespace SimpleDhcp.Core.Dhcp;
 public static class DhcpConfigRules
 {
     private const int MinPrefix = 8, MaxPrefix = 30, MaxPoolSize = 4096;
+    /// <summary>file 필드 128바이트에서 끝의 0을 뺀 길이.</summary>
+    private const int MaxBootFile = 127;
 
     /// <summary>정상이면 null, 아니면 오류 코드(화면 문구의 열쇠로 쓴다).</summary>
     public static string? Validate(DhcpServerConfig config)
@@ -29,6 +31,7 @@ public static class DhcpConfigRules
 
         if (config.LeaseTime < TimeSpan.FromMinutes(1) || config.LeaseTime.TotalSeconds >= uint.MaxValue) return "lease-time";
         if (!config.DnsServers.All(IsIpv4)) return "dns";
+        if (config.BootFile is { } bootFile && !IsBootFile(bootFile)) return "boot-file";
 
         var used = new HashSet<uint>();
         foreach (var (mac, address) in config.Reservations)
@@ -78,6 +81,9 @@ public static class DhcpConfigRules
                 a.Address is { } used && IsIpv4(used) && a.PrefixLength is > 0 and <= 32 && Ipv4.Overlaps(c, 24, used, a.PrefixLength)))
             ?? IPAddress.Parse("192.168.100.1");
     }
+
+    /// <summary>1~127자의 ASCII 출력 가능 문자.</summary>
+    private static bool IsBootFile(string name) => name.Length is > 0 and <= MaxBootFile && name.All(c => c is >= ' ' and <= '~');
 
     private static bool IsIpv4(IPAddress address) => address.AddressFamily == AddressFamily.InterNetwork;
 
