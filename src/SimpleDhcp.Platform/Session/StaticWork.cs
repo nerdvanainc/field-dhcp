@@ -14,6 +14,9 @@ internal sealed class StaticWork
 {
     private const int MaxReported = 256, MaxObserved = 1024, MaxConnected = 8, Candidates = 10, SweepThreads = 128;
     private const int SweepPrefix = 24, MinPrefix = 16, MaxPrefix = 30;
+    /// <summary>한 대역에서 이만큼의 주소로 답하는 MAC은 장비가 아니라 대신 답하는 것(proxy ARP)으로 본다.</summary>
+    private const int AnswersAllCount = 8;
+    private const string UnknownSubnets = "Cannot read the PC's addresses";
     private static readonly TimeSpan CacheTime = TimeSpan.FromSeconds(5);
     /// <summary>IP를 준 직후 이 시간 동안은 다른 IP로 온 ARP를 옛것으로 본다.</summary>
     private static readonly TimeSpan GrantLag = TimeSpan.FromSeconds(10);
@@ -45,6 +48,11 @@ internal sealed class StaticWork
     private IPAddress? _sweepAddress;
     private readonly HashSet<(MacAddress, IPAddress)> _reported = [];
     private bool _limitTold;
+    /// <summary>훑는 중인 대역. 그 대역의 것은 다 훑은 뒤에 함께 가려낸다.</summary>
+    private Sweep? _sweeping;
+    /// <summary>찾기 한 번 동안 알린 것. 찾는 중이 아니면 null.</summary>
+    private HashSet<(MacAddress, IPAddress)>? _toldInFind;
+    private readonly HashSet<(MacAddress, uint Network)> _answersAll = [];
     /// <summary>들은 장비의 주소. 임시 IP로 고르지 않는다.</summary>
     private readonly HashSet<IPAddress> _observed = [];
     private PcState? _pc;
@@ -54,7 +62,16 @@ internal sealed class StaticWork
     private int _listenIndex;
     private bool _reapplyTold;
 
-    private sealed record PcState(HashSet<MacAddress> Macs, IReadOnlyList<PcSubnet> Subnets, long At);
+    private sealed class Sweep(uint network)
+    {
+        public uint Network => network;
+        /// <summary>물음에 답한 것과, 그동안 듣기에 들린 것.</summary>
+        public HashSet<(MacAddress Mac, IPAddress Address)> Answered { get; } = [];
+        public HashSet<(MacAddress Mac, IPAddress Address)> Heard { get; } = [];
+    }
+
+    /// <param name="Known">PC의 대역을 모두 읽었다. 아니면 겹치는지 알 수 없다.</param>
+    private sealed record PcState(HashSet<MacAddress> Macs, IReadOnlyList<PcSubnet> Subnets, bool Known, long At);
 
     public StaticWork(ServerManager host, SessionDependencies deps, ServerSession session, AdapterInfo adapter,
         SavedAddress? entry, bool owned, Func<IReadOnlyList<Lease>> leases)
@@ -207,11 +224,14 @@ internal sealed class StaticWork
         cancel?.Dispose();
     }
 
-    /// <summary>듣기와 훑기가 함께 쓰는 거르기. 고정 IP 장비면 한 번만 알린다.</summary>
-    private void Consider(MacAddress mac, IPAddress address, bool probe)
+    /// <summary>듣기와 훑기가 함께 쓰는 거르기. 고정 IP 장비면 알리거나, 훑는 대역의 것은 모은다.</summary>
+    /// <param name="answered">훑기의 물음에 대한 답이다.</param>
+    private void Consider(MacAddress mac, IPAddress address, bool probe, bool answered = false)
     {
-        lock (_gate)
-            if (_reported.Contains((mac, address))) return;
+        // 듣기는 한 번만 알리므로 이미 알린 것은 더 볼 것이 없다
+        if (!answered)
+            lock (_gate)
+                if (_reported.Contains((mac, address))) return;
         var pc = Pc();
         if (pc.Macs.Contains(mac)) return;
         if (probe)
@@ -226,19 +246,72 @@ internal sealed class StaticWork
         }
         if (_leases().FirstOrDefault(l => l.Mac == mac) is { } lease && UsesLease(lease, address, probe)) return;
 
+        var network = NetworkOf(address);
+        lock (_gate)
+        {
+            if (answered)
+            {
+                _sweeping?.Answered.Add((mac, address));
+                return;
+            }
+            if (_answersAll.Contains((mac, network))) return;
+            if (_sweeping is { } sweep && sweep.Network == network)
+            {
+                if (sweep.Heard.Count < MaxObserved) sweep.Heard.Add((mac, address));
+                return;
+            }
+        }
+        Report(mac, address, again: false);
+    }
+
+    private static uint NetworkOf(IPAddress address) => Ipv4.ToUInt(address) & Ipv4.Mask(SweepPrefix);
+
+    /// <param name="again">이미 알린 것도 이번 찾기에서 아직이면 다시 알린다. 상한은 새로 쓰지 않는다.</param>
+    private void Report(MacAddress mac, IPAddress address, bool again)
+    {
         var full = false;
         lock (_gate)
         {
-            if (_reported.Contains((mac, address))) return;
-            if (_reported.Count >= MaxReported)
+            var key = (mac, address);
+            if (_reported.Contains(key))
+            {
+                if (!again || _toldInFind?.Add(key) != true) return;
+            }
+            else if (_reported.Count >= MaxReported)
             {
                 if (_limitTold) return;
                 _limitTold = full = true;
             }
-            else _reported.Add((mac, address));
+            else
+            {
+                _reported.Add(key);
+                _toldInFind?.Add(key);
+            }
         }
         if (full) Tell(NoticeCodes.StaticDeviceLimit, MaxReported.ToString(CultureInfo.InvariantCulture));
         else _host.Raise(Id, new StaticDevice(mac, address));
+    }
+
+    /// <summary>대역 하나에서 모은 것을 알린다. 여러 주소로 답한 MAC은 빼고 한 번만 알려 준다.</summary>
+    /// <param name="completed">다 훑었다. 아니면 앞서 가려낸 것을 그대로 둔다.</param>
+    private void Flush(Sweep sweep, string label, bool completed)
+    {
+        MacAddress[] proxies;
+        (MacAddress Mac, IPAddress Address)[] answered, heard;
+        lock (_gate)
+        {
+            _sweeping = null;
+            proxies = sweep.Answered.GroupBy(a => a.Mac).Where(g => g.Count() >= AnswersAllCount).Select(g => g.Key).ToArray();
+            if (completed) _answersAll.RemoveWhere(a => a.Network == sweep.Network);
+            foreach (var mac in proxies) _answersAll.Add((mac, sweep.Network));
+            (MacAddress, IPAddress)[] Devices(HashSet<(MacAddress Mac, IPAddress Address)> found)
+                => [.. found.Where(f => !_answersAll.Contains((f.Mac, sweep.Network))).OrderBy(f => Ipv4.ToUInt(f.Address))];
+            answered = Devices(sweep.Answered);
+            heard = Devices(sweep.Heard);
+        }
+        foreach (var (mac, address) in answered) Report(mac, address, again: true);
+        foreach (var (mac, address) in heard) Report(mac, address, again: false);
+        foreach (var mac in proxies) Tell(NoticeCodes.FindAnswersAll, label, mac.ToString());
     }
 
     /// <summary>이 서버가 IP를 준 장비가 DHCP로 쓰는 중인지. 임대가 남았어도 다른 IP를 쓰면 고정 IP로 바꾼 것이다.</summary>
@@ -264,6 +337,7 @@ internal sealed class StaticWork
 
         var macs = new HashSet<MacAddress> { _adapter.Mac };
         var subnets = new List<PcSubnet>();
+        var known = true;
         try
         {
             macs.UnionWith(_deps.PcMacs());
@@ -283,9 +357,10 @@ internal sealed class StaticWork
         }
         catch (Exception e)
         {
+            known = false;
             System.Diagnostics.Trace.TraceWarning("Cannot list adapters: {0}", e.Message);
         }
-        var state = new PcState(macs, subnets, _deps.Time.GetTimestamp());
+        var state = new PcState(macs, subnets, known, _deps.Time.GetTimestamp());
         lock (_gate) _pc = state;
         return state;
     }
@@ -347,6 +422,7 @@ internal sealed class StaticWork
         // 여기까지는 곧바로 취소를 부를 수 있게 동기로 한다
         var token = find.Token;
         var done = 0;
+        lock (_gate) _toldInFind = [];
         try
         {
             await Task.Yield();
@@ -378,7 +454,11 @@ internal sealed class StaticWork
         }
         finally
         {
-            lock (_gate) _find = null;
+            lock (_gate)
+            {
+                _find = null;
+                _toldInFind = null;
+            }
             find.Dispose();
             _host.Raise(Id, new FindProgress(done, networks.Count, null, true));
             job.SetResult();
@@ -393,10 +473,15 @@ internal sealed class StaticWork
             .FirstOrDefault(a => a.Prefix <= SweepPrefix && Ipv4.SameSubnet(a.Address, network, SweepPrefix)).Address;
         if (existing is not null)
         {
-            await ProbeAllAsync(adapter, network, existing, token).ConfigureAwait(false);
+            await ProbeAllAsync(adapter, network, label, existing, token).ConfigureAwait(false);
             return;
         }
 
+        if (!Pc().Known)
+        {
+            Tell(NoticeCodes.FindSkippedFailed, label, UnknownSubnets);
+            return;
+        }
         if (_host.ReserveSubnet(_session, network, SweepPrefix, OtherSubnets()) is { } other)
         {
             Tell(NoticeCodes.FindSkippedOverlap, label, other);
@@ -413,7 +498,7 @@ internal sealed class StaticWork
             }
             try
             {
-                await ProbeAllAsync(adapter, network, source, token).ConfigureAwait(false);
+                await ProbeAllAsync(adapter, network, label, source, token).ConfigureAwait(false);
             }
             finally
             {
@@ -426,19 +511,32 @@ internal sealed class StaticWork
         }
     }
 
-    private async Task ProbeAllAsync(AdapterInfo adapter, IPAddress network, IPAddress source, CancellationToken token)
+    private async Task ProbeAllAsync(AdapterInfo adapter, IPAddress network, string label, IPAddress source,
+        CancellationToken token)
     {
         var mine = Pc().Subnets.Select(s => s.Address).Append(source).ToHashSet();
         var first = Ipv4.ToUInt(network);
         var targets = Enumerable.Range(1, 254).Select(i => Ipv4.FromUInt(first + (uint)i)).Where(a => !mine.Contains(a));
         using var probe = _deps.CreateSweepProbe(adapter, source);
-        await Parallel.ForEachAsync(targets,
-            new ParallelOptions { MaxDegreeOfParallelism = SweepThreads, CancellationToken = token },
-            async (target, c) =>
-            {
-                if (await probe.ProbeAsync(target, c).ConfigureAwait(false) is { IsUnicastDevice: true } mac)
-                    Consider(mac, target, probe: false);
-            }).ConfigureAwait(false);
+        var sweep = new Sweep(first);
+        lock (_gate) _sweeping = sweep;
+        var completed = false;
+        try
+        {
+            await Parallel.ForEachAsync(targets,
+                new ParallelOptions { MaxDegreeOfParallelism = SweepThreads, CancellationToken = token },
+                async (target, c) =>
+                {
+                    if (await probe.ProbeAsync(target, c).ConfigureAwait(false) is { IsUnicastDevice: true } mac)
+                        Consider(mac, target, probe: false, answered: true);
+                }).ConfigureAwait(false);
+            completed = true;
+        }
+        finally
+        {
+            // 취소되어도 그때까지 모인 것은 알린다
+            Flush(sweep, label, completed);
+        }
     }
 
     // ---- 연결 ----
@@ -473,6 +571,11 @@ internal sealed class StaticWork
             if (count >= MaxConnected)
             {
                 Fail(ErrorCodes.ConnectLimit, MaxConnected.ToString(CultureInfo.InvariantCulture));
+                return false;
+            }
+            if (!Pc().Known)
+            {
+                Fail(ErrorCodes.ConnectFailed, UnknownSubnets);
                 return false;
             }
             if (_host.ReserveSubnet(_session, device, prefix, OtherSubnets()) is { } other)

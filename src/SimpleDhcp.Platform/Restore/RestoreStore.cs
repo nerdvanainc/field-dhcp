@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.Versioning;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -14,7 +16,7 @@ internal sealed record RestoreEntryDto(
 internal sealed record RestoreDto(
     int Version, List<RestoreEntryDto?>? Entries = null, string? AdapterId = null, string? AdapterName = null,
     string? Method = null, List<RestoreAddressDto?>? Addresses = null, string? PreviousConnection = null,
-    bool? TimeServiceStopped = null);
+    bool? TimeServiceStopped = null, List<string?>? FirewallAdapters = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -23,7 +25,7 @@ internal sealed record RestoreDto(
 internal sealed partial class RestoreContext : JsonSerializerContext;
 
 /// <summary>
-/// 복원 파일. 어댑터별 항목의 목록과 시간 서비스를 멈춘 표시이며, 바꿀 때마다 전체를 원자적으로 다시 쓴다.
+/// 복원 파일. 어댑터별 항목의 목록, 시간 서비스를 멈춘 표시, 방화벽 규칙을 연 어댑터이며, 바꿀 때마다 전체를 원자적으로 다시 쓴다.
 /// 관리자/root 프로세스가 읽으므로 내용을 믿지 않고 모든 값을 검증한다.
 /// </summary>
 public sealed partial class RestoreStore : IRestoreStore
@@ -50,6 +52,9 @@ public sealed partial class RestoreStore : IRestoreStore
 
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,14}\z")]
     private static partial Regex DeviceName();
+
+    /// <summary>읽을 때 믿는 소유자(SID). 없으면 보호하는 저장소만 확인한다(Windows).</summary>
+    internal Func<string, bool>? TrustedOwner { get; init; }
 
     public string FilePath => _path;
 
@@ -83,15 +88,33 @@ public sealed partial class RestoreStore : IRestoreStore
         get { lock (_file) return Read().TimeStopped; }
     }
 
+    public IReadOnlyList<string> FirewallAdapters
+    {
+        get { lock (_file) return Read().Firewall; }
+    }
+
+    public void SetFirewallAdapter(string adapterId, bool opened)
+    {
+        lock (_file)
+        {
+            var (entries, timeStopped, firewall) = Read();
+            var at = firewall.FindIndex(id => Same(id, adapterId));
+            if (opened == at >= 0) return;
+            if (opened) firewall.Add(adapterId);
+            else firewall.RemoveAt(at);
+            Write(entries, timeStopped, firewall);
+        }
+    }
+
     public void Save(SavedAddress saved)
     {
         lock (_file)
         {
-            var (entries, timeStopped) = Read();
+            var (entries, timeStopped, firewall) = Read();
             var at = entries.FindIndex(e => Same(e.AdapterId, saved.AdapterId));
             if (at < 0) entries.Add(saved);
             else entries[at] = saved;
-            Write(entries, timeStopped);
+            Write(entries, timeStopped, firewall);
         }
     }
 
@@ -99,8 +122,8 @@ public sealed partial class RestoreStore : IRestoreStore
     {
         lock (_file)
         {
-            var (entries, timeStopped) = Read();
-            if (entries.RemoveAll(e => Same(e.AdapterId, adapterId)) > 0) Write(entries, timeStopped);
+            var (entries, timeStopped, firewall) = Read();
+            if (entries.RemoveAll(e => Same(e.AdapterId, adapterId)) > 0) Write(entries, timeStopped, firewall);
         }
     }
 
@@ -108,8 +131,8 @@ public sealed partial class RestoreStore : IRestoreStore
     {
         lock (_file)
         {
-            var (entries, timeStopped) = Read();
-            if (timeStopped != stopped) Write(entries, stopped);
+            var (entries, timeStopped, firewall) = Read();
+            if (timeStopped != stopped) Write(entries, stopped, firewall);
         }
     }
 
@@ -117,7 +140,7 @@ public sealed partial class RestoreStore : IRestoreStore
     private static bool Same(string a, string b)
         => string.Equals(a, b, a.StartsWith('{') ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    private (List<SavedAddress> Entries, bool TimeStopped) Read()
+    private (List<SavedAddress> Entries, bool TimeStopped, List<string> Firewall) Read()
     {
         byte[] bytes;
         try
@@ -130,7 +153,7 @@ public sealed partial class RestoreStore : IRestoreStore
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return ([], false);
+            return ([], false, []);
         }
 
         try
@@ -147,9 +170,9 @@ public sealed partial class RestoreStore : IRestoreStore
     }
 
     /// <summary>남길 것이 없으면 파일을 지운다.</summary>
-    private void Write(IReadOnlyList<SavedAddress> entries, bool timeStopped)
+    private void Write(IReadOnlyList<SavedAddress> entries, bool timeStopped, IReadOnlyList<string> firewall)
     {
-        if (entries.Count == 0 && !timeStopped)
+        if (entries.Count == 0 && !timeStopped && firewall.Count == 0)
         {
             File.Delete(_path);
             if (OperatingSystem.IsLinux()) UnixFile.SyncDirectory(Path.GetDirectoryName(_path)!);
@@ -158,7 +181,9 @@ public sealed partial class RestoreStore : IRestoreStore
         var dto = new RestoreDto(Version, entries.Select(saved => (RestoreEntryDto?)new RestoreEntryDto(
             saved.AdapterId, saved.AdapterName, saved.Method.ToString(),
             saved.Addresses.Select(a => (RestoreAddressDto?)new RestoreAddressDto(a.Address.ToString(), a.PrefixLength)).ToList(),
-            saved.PreviousConnection)).ToList(), TimeServiceStopped: timeStopped ? true : null);
+            saved.PreviousConnection)).ToList(), TimeServiceStopped: timeStopped ? true : null,
+            // 기록이 없으면 옛 프로그램이 그대로 읽는 형식이다. 있으면 옛 프로그램은 모르는 항목이라 거부한다
+            FirewallAdapters: firewall.Count > 0 ? [.. firewall] : null);
         Validate(dto); // 읽지 못할 것은 쓰지 않는다
         var bytes = JsonSerializer.SerializeToUtf8Bytes(dto, RestoreContext.Default.RestoreDto);
         if (bytes.Length > MaxBytes) throw new InvalidDataException("Restore data is too large");
@@ -209,23 +234,54 @@ public sealed partial class RestoreStore : IRestoreStore
         if (OperatingSystem.IsLinux()) return UnixFile.OpenReadNoFollow(_path);
         var info = new FileInfo(_path);
         if (info.LinkTarget is not null) throw new InvalidDataException("Restore file is a link");
-        return new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (OperatingSystem.IsWindows()) CheckOwner(stream);
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 폴더의 권한을 고정하기 전에 일반 사용자가 심어 둔 파일은 계속 고칠 수 있어 믿지 않는다.
+    /// 바꿔치기되지 않게 연 핸들로 확인한다.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private void CheckOwner(FileStream stream)
+    {
+        var trusted = TrustedOwner ?? (_protectDirectory ? WindowsDirectoryGuard.IsTrustedOwner : null);
+        if (trusted is null) return;
+        var owner = stream.GetAccessControl().GetOwner(typeof(SecurityIdentifier))?.Value;
+        if (owner is null || !trusted(owner)) throw new InvalidDataException("Restore file has an untrusted owner");
     }
 
     private static InvalidDataException Bad(string field) => new($"Invalid restore file: {field}");
 
-    private static (List<SavedAddress> Entries, bool TimeStopped) Validate(RestoreDto? dto)
+    private static (List<SavedAddress> Entries, bool TimeStopped, List<string> Firewall) Validate(RestoreDto? dto)
     {
         if (dto is null) throw Bad("version");
         var flat = dto.AdapterId is not null || dto.AdapterName is not null || dto.Method is not null
             || dto.Addresses is not null || dto.PreviousConnection is not null;
-        if (dto.Version == 1 && dto.Entries is null && dto.TimeServiceStopped is null)
-            return ([ValidateEntry(new(dto.AdapterId, dto.AdapterName, dto.Method, dto.Addresses, dto.PreviousConnection))], false);
+        if (dto.Version == 1 && dto.Entries is null && dto.TimeServiceStopped is null && dto.FirewallAdapters is null)
+            return ([ValidateEntry(new(dto.AdapterId, dto.AdapterName, dto.Method, dto.Addresses, dto.PreviousConnection))], false, []);
         if (dto.Version != Version || flat) throw Bad("version");
         var timeStopped = dto.TimeServiceStopped == true;
         var list = dto.Entries ?? [];
+        var firewall = new List<string>();
+        foreach (var id in dto.FirewallAdapters ?? [])
+        {
+            // Windows의 GUID 아니면 Linux의 장치 이름
+            if (id is null || !(Guid.TryParseExact(id, "B", out _) || DeviceName().IsMatch(id))
+                || firewall.Any(f => Same(f, id)) || firewall.Count >= MaxEntries) throw Bad("firewallAdapters");
+            firewall.Add(id);
+        }
         // 남길 것이 없는 파일은 쓰지 않고 지운다
-        if (list.Count > MaxEntries || (list.Count == 0 && !timeStopped)) throw Bad("entries");
+        if (list.Count > MaxEntries || (list.Count == 0 && !timeStopped && firewall.Count == 0)) throw Bad("entries");
         var entries = new List<SavedAddress>();
         foreach (var item in list)
         {
@@ -233,7 +289,7 @@ public sealed partial class RestoreStore : IRestoreStore
             if (entries.Any(e => Same(e.AdapterId, entry.AdapterId))) throw Bad("adapterId");
             entries.Add(entry);
         }
-        return (entries, timeStopped);
+        return (entries, timeStopped, firewall);
     }
 
     private static SavedAddress ValidateEntry(RestoreEntryDto dto)

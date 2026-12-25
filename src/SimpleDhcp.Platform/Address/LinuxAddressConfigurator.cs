@@ -119,11 +119,29 @@ internal sealed partial class LinuxAddressConfigurator(ICommandRunner runner, st
 
         var up = await RunAsync(nmcli!, c, "--wait", "10", "connection", "up", "uuid", previous).ConfigureAwait(false);
         if (up.ExitCode == 0) return;
-        // 케이블이 빠져 있으면 다시 꽂을 때 NetworkManager가 알아서 켠다. 사용자가 지운 연결은 켤 수 없다
-        if (await StateAsync(device, c).ConfigureAwait(false) is null or "unavailable") return;
-        var show = await RunAsync(nmcli!, c, "-t", "-f", "NAME,UUID", "connection", "show").ConfigureAwait(false);
-        if (show.ExitCode == 0 && !Rows(show.Output).Any(r => r.Count == 2 && r[1] == previous)) return;
-        throw new CommandFailedException("Reactivating the previous connection", up);
+        // 망에 DHCP 서버가 없으면 시간 초과나 실패로 끝난다. 되돌리기의 조건은 IP를 얻는 것이 아니라 우리가 넣은 것이 없는 것이다
+        if ((await ProfilesAsync(device, c).ConfigureAwait(false)).Count > 0
+            || !await IsClearedAsync(device, saved, previous, c).ConfigureAwait(false))
+            throw new CommandFailedException("Reactivating the previous connection", up);
+        // 활성 목록에는 활성화 중인 연결도 있다
+        if (await ActiveUuidAsync(device, c).ConfigureAwait(false) != previous)
+            System.Diagnostics.Trace.TraceWarning("The previous connection of {0} was not reactivated (exit code {1})", device, up.ExitCode);
+    }
+
+    /// <summary>넣은 주소가 남지 않은 것이 확인되었는지.</summary>
+    private async Task<bool> IsClearedAsync(string device, SavedAddress saved, string previous, CancellationToken c)
+    {
+        if (await AddressesAsync(device, c).ConfigureAwait(false) is not { } lines) return false;
+        var label = Label(device);
+        foreach (var line in lines)
+        {
+            if (line.Dynamic || !saved.Addresses.Any(a => a.Address.Equals(line.Address) && a.PrefixLength == line.PrefixLength))
+                continue;
+            // 표시가 없는 것은 원래 연결에 설정된 주소일 수 있다
+            if ((label is not null && line.Label == label)
+                || !await IsConfiguredAsync(previous, line.Address, c).ConfigureAwait(false)) return false;
+        }
+        return true;
     }
 
     private async Task AddWithIpAsync(string device, IPAddress address, int prefix, CancellationToken c)

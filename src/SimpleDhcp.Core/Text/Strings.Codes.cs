@@ -57,6 +57,7 @@ public static partial class Strings
 
         ("notice.find-skipped-overlap", ("{0} 대역은 {1}이(가) 쓰고 있어 건너뛰었습니다.", "Skipped {0}: it is used by {1}.")),
         ("notice.find-skipped-failed", ("{0} 대역은 임시 IP를 만들지 못해 건너뛰었습니다.", "Skipped {0}: could not add a temporary address.")),
+        ("notice.find-answers-all", ("{0} 대역에는 모든 주소에 응답하는 장비({1})가 있어 고정 IP 장비를 가려낼 수 없습니다.", "A device ({1}) answers for every address in {0}, so static IP devices cannot be told apart there.")),
         ("notice.static-address-added", ("장비 {1}에 연결하려고 PC에 임시 IP {0}을(를) 추가했습니다.", "Added the temporary address {0} to reach {1}.")),
         ("notice.static-device-limit", ("발견한 장비가 {0}개를 넘어 더는 알리지 않습니다.", "More than {0} devices were seen; no more are reported.")),
 
@@ -65,6 +66,7 @@ public static partial class Strings
 
         ("notice.restored-leftover", ("이전 실행에서 남은 설정을 되돌렸습니다: {0}", "Restored settings left by an earlier run: {0}")),
         ("notice.restored", ("PC의 설정을 되돌렸습니다: {0}", "Restored the PC's settings: {0}")),
+        ("notice.restored-firewall", ("남아 있던 방화벽 규칙을 지웠습니다.", "Removed the leftover firewall rules.")),
         ("notice.nothing-to-restore", ("되돌릴 것이 없습니다.", "Nothing to restore.")),
         ("notice.unverified", ("다른 DHCP 서버가 있는지 확인하지 못한 채 시작합니다.", "Starting without having checked for other DHCP servers.")),
         ("notice.address-already-present", ("{0}은(는) 이미 어댑터에 있어 그대로 씁니다.", "{0} is already on the adapter and is used as is.")),

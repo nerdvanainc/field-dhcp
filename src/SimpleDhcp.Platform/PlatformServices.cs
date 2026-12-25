@@ -31,7 +31,7 @@ public static class PlatformServices
             CreateArpListeners(), CreateSweepProbe, CreateAddressCheck())
         {
             CreateTftpListener = CreateTftpListener,
-            PcSubnets = ReadPcSubnets,
+            PcSubnets = new PcSubnetReader(ListPcSubnets).Read,
             PcMacs = ReadPcMacs,
         });
     }
@@ -103,12 +103,14 @@ public static class PlatformServices
 
     public static IOtherServerDetector CreateOtherServerDetector(ICommandRunner runner)
     {
-        var detector = new OtherServerDetector(a => new UdpProbeSocket(IPAddress.Any, ClientPort,
-            new IPEndPoint(IPAddress.Broadcast, ServerPort), a.Index, OperatingSystem.IsLinux() ? a.Id : null), OtherServerWait);
         if (OperatingSystem.IsWindows())
-            return new WindowsOtherServerDetector(detector, runner, SystemTools.Netsh, ProgramPath());
+            return new WindowsOtherServerDetector(new OtherServerDetector(a => new UdpProbeSocket(IPAddress.Any, ClientPort,
+                new IPEndPoint(IPAddress.Broadcast, ServerPort), a.Index, null), OtherServerWait),
+                runner, SystemTools.Netsh, ProgramPath());
+        // 패킷 소켓은 방화벽보다 앞에서 받으므로 firewalld가 켜져 있어도 "없음"을 믿을 수 있다
         if (OperatingSystem.IsLinux())
-            return new LinuxOtherServerDetector(detector, runner, SystemTools.FindLinux("systemctl"));
+            return new OtherServerDetector(a => !OperatingSystem.IsLinux() ? throw Unsupported() : new LinuxProbeSocket(
+                LinuxPacketSocket.Open(a.Id, LinuxPacketSocket.EtherIpv4), a.Mac, a.Index), OtherServerWait);
         throw Unsupported();
     }
 
@@ -127,9 +129,8 @@ public static class PlatformServices
             return new WindowsArpProbe(address => OperatingSystem.IsWindows() ? WindowsArpProbe.SendArp(address, serverAddress) : null,
                 16, TimeSpan.FromMilliseconds(450));
         if (OperatingSystem.IsLinux())
-            return new LinuxArpProbe(() => File.ReadAllText("/proc/net/arp"),
-                address => LinuxArpProbe.SendDatagram(address, serverAddress, adapter.Id), adapter.Id,
-                TimeSpan.FromMilliseconds(450), TimeSpan.FromMilliseconds(50));
+            return new LinuxArpProbe(() => OperatingSystem.IsLinux() ? LinuxPacketSocket.Open(adapter.Id) : throw Unsupported(), adapter.Mac, serverAddress,
+                TimeSpan.FromMilliseconds(450));
         throw Unsupported();
     }
 
@@ -159,18 +160,19 @@ public static class PlatformServices
             ? LinuxArpListener.IsAddressInUseAsync(adapter, address, cancel) : Task.FromResult(false);
 
     /// <summary>VPN처럼 어댑터 목록에 없는 것도 포함한다. 겹치는 대역에 임시 IP를 넣지 않기 위해서다.</summary>
-    private static IReadOnlyList<PcSubnet> ReadPcSubnets()
+    private static IEnumerable<(string, Func<IEnumerable<PcSubnet>>)> ListPcSubnets()
+        => NetworkInterface.GetAllNetworkInterfaces()
+            .Where(nic => nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .Select(nic => (nic.Id, (Func<IEnumerable<PcSubnet>>)(() => ReadSubnets(nic))));
+
+    private static List<PcSubnet> ReadSubnets(NetworkInterface nic)
     {
         var result = new List<PcSubnet>();
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
         {
-            if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-            foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
-            {
-                if (unicast.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
-                var prefix = unicast.IPv4Mask.GetAddressBytes().Sum(b => System.Numerics.BitOperations.PopCount(b));
-                result.Add(new PcSubnet(nic.Id, nic.Name, unicast.Address, prefix));
-            }
+            if (unicast.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+            var prefix = unicast.IPv4Mask.GetAddressBytes().Sum(b => System.Numerics.BitOperations.PopCount(b));
+            result.Add(new PcSubnet(nic.Id, nic.Name, unicast.Address, prefix));
         }
         return result;
     }

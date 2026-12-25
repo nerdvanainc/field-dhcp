@@ -133,15 +133,4 @@ public class OtherServerTests
         var detector = new WindowsOtherServerDetector(inner, runner, @"C:\Windows\System32\netsh.exe", @"C:\app.exe");
         Assert.Equal(OtherServerStatus.Unknown, (await detector.FindAsync(Sample.Adapter(), Xid, default)).Status);
     }
-
-    [Theory]
-    [InlineData(0, OtherServerStatus.Unknown)]
-    [InlineData(3, OtherServerStatus.NotFound)]
-    public async Task firewalld가_켜져_있으면_없음으로_단정하지_않는다(int exit, OtherServerStatus expected)
-    {
-        var runner = new FakeRunner { Respond = (_, _) => new CommandResult(exit, "", "") };
-        var inner = new OtherServerDetector(_ => new FakeSocket(), TimeSpan.FromMilliseconds(50));
-        var detector = new LinuxOtherServerDetector(inner, runner, "/usr/bin/systemctl");
-        Assert.Equal(expected, (await detector.FindAsync(Sample.Adapter("eth0"), Xid, default)).Status);
-    }
 }

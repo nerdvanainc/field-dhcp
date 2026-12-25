@@ -189,11 +189,10 @@ public sealed class RestoreStoreTests : IDisposable
         var store = new RestoreStore(FilePath);
         Assert.True(store.Exists);
         Assert.Throws<InvalidDataException>(() => store.Load());
-        // 쓰기는 링크를 새 파일로 바꾸고 대상은 그대로 둔다
+        // 쓰기도 먼저 읽으므로 거부하고 대상은 그대로 둔다
         var before = File.ReadAllText(target);
-        store.Save(Sample.Saved(AddressMethod.IpCommand, "eth1"));
+        Assert.Throws<InvalidDataException>(() => store.Save(Sample.Saved(AddressMethod.IpCommand, "eth1")));
         Assert.Equal(before, File.ReadAllText(target));
-        Assert.Null(new FileInfo(FilePath).LinkTarget);
     }
 
     [Fact]
@@ -233,5 +232,114 @@ public sealed class RestoreLockTests : IDisposable
         using var again = store.TryLock();
         Assert.NotNull(again);
         Assert.False(store.Exists);
+    }
+}
+
+/// <summary>방화벽 규칙을 연 어댑터의 기록.</summary>
+public sealed class FirewallRecordTests : IDisposable
+{
+    private readonly TempDir _dir = new();
+    public void Dispose() => _dir.Dispose();
+
+    private string FilePath => _dir.File("restore.json");
+
+    [Fact]
+    public void 기록은_주소_항목과_따로_남고_둘_다_없으면_파일을_지운다()
+    {
+        var store = new RestoreStore(FilePath);
+        store.SetFirewallAdapter(Sample.WinId, true);
+        store.SetFirewallAdapter(Sample.WinId, true);
+        Assert.True(store.Exists);
+        Assert.Empty(store.Load());
+        Assert.Equal([Sample.WinId], new RestoreStore(FilePath).FirewallAdapters);
+
+        store.Save(Sample.Saved(AddressMethod.WindowsTemporary, Sample.WinId, null, "192.168.100.1"));
+        store.SetTimeServiceStopped(true);
+        store.SetTimeServiceStopped(false);
+        Assert.Equal([Sample.WinId], store.FirewallAdapters);
+        store.Delete(Sample.WinId);
+        Assert.True(File.Exists(FilePath));
+        store.Save(Sample.Saved(AddressMethod.WindowsTemporary, Sample.WinId, null, "192.168.100.1"));
+        store.SetFirewallAdapter(Sample.WinId, false);
+        Assert.Single(store.Load());
+        store.Delete(Sample.WinId);
+        Assert.False(File.Exists(FilePath));
+    }
+
+    [Fact]
+    public void 기록이_없으면_옛_형식_그대로이고_이름이나_명령은_적지_않는다()
+    {
+        var store = new RestoreStore(FilePath);
+        store.Save(Sample.Saved(AddressMethod.IpCommand, "eth0", null, "192.168.100.1"));
+        Assert.DoesNotContain("firewall", File.ReadAllText(FilePath));
+        store.SetFirewallAdapter(Sample.WinId, true);
+        var text = File.ReadAllText(FilePath);
+        Assert.Contains("\"version\": 2", text);
+        Assert.Contains("firewallAdapters", text);
+        Assert.DoesNotContain("SimpleDhcp", text);
+    }
+
+    [Theory]
+    [InlineData("""{"version":2,"entries":[],"firewallAdapters":["a b"]}""")]
+    [InlineData("""{"version":2,"entries":[],"firewallAdapters":[null]}""")]
+    [InlineData("""{"version":2,"entries":[],"firewallAdapters":["eth0","eth0"]}""")]
+    [InlineData("""{"version":2,"entries":[],"firewallAdapters":[]}""")]
+    [InlineData("""{"version":1,"adapterId":"eth0","adapterName":"n","method":"IpCommand","addresses":[],"firewallAdapters":["eth0"]}""")]
+    public void 잘못된_기록은_거부한다(string text)
+    {
+        File.WriteAllText(FilePath, text);
+        Assert.Throws<InvalidDataException>(() => new RestoreStore(FilePath).FirewallAdapters);
+    }
+
+    [Fact]
+    public void 잘못된_ID와_상한을_넘는_기록은_쓰지_않는다()
+    {
+        var store = new RestoreStore(FilePath);
+        Assert.Throws<InvalidDataException>(() => store.SetFirewallAdapter("x\" name=all", true));
+        for (var i = 0; i < RestoreStore.MaxEntries; i++) store.SetFirewallAdapter($"eth{i}", true);
+        Assert.Throws<InvalidDataException>(() => store.SetFirewallAdapter("one-more", true));
+        Assert.Equal(RestoreStore.MaxEntries, store.FirewallAdapters.Count);
+    }
+}
+
+/// <summary>먼저 심어 둔 복원 파일은 믿지 않는다(Windows).</summary>
+public sealed class RestoreOwnerTests : IDisposable
+{
+    private const string Admins = "S-1-5-32-544", SystemSid = "S-1-5-18", User = "S-1-5-21-1-2-3-1001";
+    private readonly TempDir _dir = new();
+    public void Dispose() => _dir.Dispose();
+
+    private string FilePath => _dir.File("restore.json");
+    private const string Valid = """{"version":2,"entries":[],"timeServiceStopped":true}""";
+
+    [Theory]
+    [InlineData(Admins, User, true)]
+    [InlineData(SystemSid, User, true)]
+    [InlineData(User, User, true)] // 권한을 올리지 않은 화면과 시험
+    [InlineData(User, Admins, false)] // 관리자 프로세스는 일반 사용자의 파일을 믿지 않는다
+    public void 관리자나_시스템이나_지금_만들_파일의_소유자만_믿는다(string owner, string current, bool trusted)
+    {
+        if (OperatingSystem.IsWindows()) Assert.Equal(trusted, WindowsDirectoryGuard.IsTrustedOwner(owner, current));
+    }
+
+    [Fact]
+    public void 소유자를_믿을_수_없는_파일은_읽지도_덮어쓰지도_않는다()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        File.WriteAllText(FilePath, Valid);
+        var store = new RestoreStore(FilePath) { TrustedOwner = _ => false };
+        Assert.True(store.Exists);
+        Assert.Throws<InvalidDataException>(() => store.Load());
+        Assert.Throws<InvalidDataException>(() => store.SetTimeServiceStopped(false));
+        Assert.Equal(Valid, File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public void 이_프로그램이_만든_파일은_보호_저장소에서_읽는다()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        File.WriteAllText(FilePath, Valid);
+        // 읽기는 폴더 권한을 바꾸지 않는다
+        Assert.True(new RestoreStore(FilePath, protectDirectory: true).TimeServiceStopped);
     }
 }

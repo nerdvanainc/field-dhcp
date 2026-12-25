@@ -18,6 +18,7 @@ public sealed class DhcpEngine
     private static readonly TimeSpan OfferTime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan DeclineTime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromMilliseconds(500);
+    private const int MaxOfferHistory = 1024;
 
     private readonly DhcpServerConfig _config;
     private readonly Func<IPAddress, CancellationToken, Task<MacAddress?>> _probe;
@@ -29,6 +30,9 @@ public sealed class DhcpEngine
     private readonly Dictionary<MacAddress, Lease> _leases = [];
     private readonly Dictionary<MacAddress, (IPAddress Address, DateTimeOffset Until)> _offers = [];
     private readonly Dictionary<IPAddress, DateTimeOffset> _declined = [];
+    /// <summary>만료된 제안을 지운 뒤에 늦게 오는 DECLINE을 알아보기 위한 것.</summary>
+    private readonly Dictionary<MacAddress, IPAddress> _offerHistory = [];
+    private readonly Queue<MacAddress> _offerOrder = new();
     /// <summary>probe에서 다른 장비가 쓰고 있던 예약. 갱신을 거절해도 옮길 곳이 없다.</summary>
     private readonly HashSet<MacAddress> _occupiedReservations = [];
     private Dictionary<MacAddress, IPAddress> _reservations;
@@ -50,10 +54,12 @@ public sealed class DhcpEngine
         _bootFile = config.BootFile;
 
         // MAC과 주소가 겹치면 늦게 만료되는 기록을 남긴다
+        // PC 시계가 앞서 있을 때 저장한 기록이 주소를 계속 막지 않게 만료 시각을 줄인다
+        var latest = time.GetUtcNow() + config.LeaseTime;
         var addresses = new HashSet<IPAddress>();
         foreach (var lease in known.OrderByDescending(l => l.ExpiresAt))
             if (lease.Mac.IsUnicastDevice && IsUsable(lease.Address) && !_leases.ContainsKey(lease.Mac) && addresses.Add(lease.Address))
-                _leases[lease.Mac] = lease;
+                _leases[lease.Mac] = lease.ExpiresAt > latest ? lease with { ExpiresAt = latest } : lease;
     }
 
     public IReadOnlyList<Lease> Leases
@@ -82,11 +88,11 @@ public sealed class DhcpEngine
         // 직접 연결이 전제라 릴레이(giaddr)를 거친 요청은 받지 않는다
         if (message.Op != 1 || !IPAddress.Any.Equals(message.GiAddr) || !message.ClientMac.IsUnicastDevice) return Ignore();
         if (message.Type == DhcpMessageType.Discover) return await DiscoverAsync(message, cancel).ConfigureAwait(false);
+        if (message.Type == DhcpMessageType.Request) return await RequestAsync(message, cancel).ConfigureAwait(false);
         lock (_gate)
         {
             return message.Type switch
             {
-                DhcpMessageType.Request => Request(message),
                 DhcpMessageType.Decline => Decline(message),
                 DhcpMessageType.Release => Release(message),
                 DhcpMessageType.Inform => Inform(message),
@@ -103,13 +109,12 @@ public sealed class DhcpEngine
         while (true)
         {
             IPAddress? candidate;
-            bool held;
             lock (_gate)
             {
                 candidate = NextCandidate(mac, requested, tried);
                 if (candidate == null) return new(null, null, new(LeaseEventKind.PoolExhausted, null, null));
-                held = Holds(mac, candidate);
-                if (held) return MakeOffer(message, candidate);
+                // 임대만 남은 주소는 그사이 다른 장비가 쓸 수 있어 확인한다
+                if (HasOffer(mac, candidate)) return MakeOffer(message, candidate);
             }
 
             var owner = await ProbeAsync(candidate, cancel).ConfigureAwait(false);
@@ -169,12 +174,45 @@ public sealed class DhcpEngine
 
     private DhcpOutcome MakeOffer(DhcpMessage request, IPAddress address)
     {
+        DropExpired();
+        Remember(request.ClientMac, address);
         _offers[request.ClientMac] = (address, Now + OfferTime);
         return Respond(request, DhcpMessageType.Offer, address);
     }
 
-    private DhcpOutcome Request(DhcpMessage message)
+    private void DropExpired()
     {
+        var now = Now;
+        foreach (var mac in _offers.Where(o => o.Value.Until <= now).Select(o => o.Key).ToList()) _offers.Remove(mac);
+        foreach (var address in _declined.Where(d => d.Value <= now).Select(d => d.Key).ToList()) _declined.Remove(address);
+    }
+
+    private void Remember(MacAddress mac, IPAddress address)
+    {
+        if (!_offerHistory.ContainsKey(mac))
+        {
+            if (_offerOrder.Count >= MaxOfferHistory) _offerHistory.Remove(_offerOrder.Dequeue());
+            _offerOrder.Enqueue(mac);
+        }
+        _offerHistory[mac] = address;
+    }
+
+    private async Task<DhcpOutcome> RequestAsync(DhcpMessage message, CancellationToken cancel)
+    {
+        IPAddress address;
+        lock (_gate)
+        {
+            if (Request(message, probed: false, owner: null, out address) is { } decided) return decided;
+        }
+        var owner = await ProbeAsync(address, cancel).ConfigureAwait(false);
+        // probe를 기다리는 동안 바뀌었을 수 있어 조건을 처음부터 다시 본다
+        lock (_gate) return Request(message, probed: true, owner, out _)!;
+    }
+
+    /// <summary>_gate 안에서 부른다. null이면 address를 ARP로 확인한 뒤 다시 불러야 한다.</summary>
+    private DhcpOutcome? Request(DhcpMessage message, bool probed, MacAddress? owner, out IPAddress target)
+    {
+        target = IPAddress.Any;
         var mac = message.ClientMac;
         var selecting = message.Options.ContainsKey(OptServerId);
         if (selecting)
@@ -188,14 +226,29 @@ public sealed class DhcpEngine
         }
 
         var renewing = !IPAddress.Any.Equals(message.CiAddr);
-        var address = renewing ? message.CiAddr : AddressOption(message, OptRequestedIp);
-        if (address == null) return Ignore();
+        if ((renewing ? message.CiAddr : AddressOption(message, OptRequestedIp)) is not { } address) return Ignore();
+        target = address;
 
-        var offered = _offers.TryGetValue(mac, out var offer) && offer.Until > Now && offer.Address.Equals(address);
+        var offered = HasOffer(mac, address);
         // 예약이 생긴 장비가 다른 주소를 계속 쓰면 NAK로 다시 DISCOVER하게 한다
         var shouldMove = !offered && _reservations.TryGetValue(mac, out var reserved) && !reserved.Equals(address)
             && !_occupiedReservations.Contains(mac) && CanAssign(mac, reserved);
         if (shouldMove || !CanAssign(mac, address)) return Nak(message);
+
+        // 갱신하는 장비와 방금 확인하고 제안한 주소는 다시 묻지 않는다
+        if (!renewing && !offered)
+        {
+            if (!probed) return null;
+            var mine = _reservations.TryGetValue(mac, out var own) && own.Equals(address);
+            if (owner is { } other && other != mac)
+            {
+                // 다음 DISCOVER가 다른 주소를 받게 한다
+                if (_leases.TryGetValue(mac, out var stale) && stale.Address.Equals(address)) _leases.Remove(mac);
+                if (mine) _occupiedReservations.Add(mac);
+                return Nak(message);
+            }
+            if (mine) _occupiedReservations.Remove(mac);
+        }
 
         var now = Now;
         _leases.TryGetValue(mac, out var previous);
@@ -217,8 +270,9 @@ public sealed class DhcpEngine
         var mac = message.ClientMac;
         if (!IsForUs(message) || AddressOption(message, OptRequestedIp) is not { } address) return Ignore();
         // 다른 장비가 쓰는 주소를 남이 막을 수 없게 한다
-        if (!IsUsable(address) || HeldByOther(mac, address)) return Ignore();
+        if (!IsUsable(address) || HeldByOther(mac, address) || !WasGiven(mac, address)) return Ignore();
 
+        DropExpired();
         var now = Now;
         _declined[address] = now + DeclineTime;
         var lease = new Lease(mac, address, HostName(message), now, now);
@@ -320,13 +374,13 @@ public sealed class DhcpEngine
             || _offers.Any(o => o.Key != mac && o.Value.Until > now && o.Value.Address.Equals(address));
     }
 
-    /// <summary>이 장비가 이미 유효한 임대나 제안으로 갖고 있는 주소인지.</summary>
-    private bool Holds(MacAddress mac, IPAddress address)
-    {
-        var now = Now;
-        return (_leases.TryGetValue(mac, out var l) && l.ExpiresAt > now && l.Address.Equals(address))
-            || (_offers.TryGetValue(mac, out var o) && o.Until > now && o.Address.Equals(address));
-    }
+    private bool HasOffer(MacAddress mac, IPAddress address)
+        => _offers.TryGetValue(mac, out var o) && o.Until > Now && o.Address.Equals(address);
+
+    /// <summary>이 장비에 제안했거나 임대한 적이 있는 주소인지.</summary>
+    private bool WasGiven(MacAddress mac, IPAddress address)
+        => (_leases.TryGetValue(mac, out var lease) && lease.Address.Equals(address))
+           || (_offerHistory.TryGetValue(mac, out var offered) && offered.Equals(address));
 
     /// <summary>server-id가 없거나 우리 것인지.</summary>
     private bool IsForUs(DhcpMessage message)

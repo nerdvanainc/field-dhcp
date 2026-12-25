@@ -7,6 +7,8 @@ namespace SimpleDhcp.Platform;
 /// <summary>규칙은 바꾸지 않고, 막을 수 있는 방화벽이 켜져 있으면 허용 명령을 알려 준다.</summary>
 internal sealed class LinuxFirewall(ICommandRunner runner, string ufwConf, string? systemctl) : IFirewall
 {
+    public bool AddsRules => false;
+
     public async Task<string?> OpenAsync(AdapterInfo a, IPAddress serverAddress, CancellationToken c)
     {
         var commands = new List<string>();

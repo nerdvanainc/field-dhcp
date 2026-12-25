@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SimpleDhcp.Core.Arp;
 
 namespace SimpleDhcp.Platform.Tests;
 
@@ -50,20 +51,69 @@ public class ArpProbeTests
         Assert.Null(await probe.ProbeAsync(Sample.Server, default));
     }
 
+    private static readonly MacAddress Own = new(0x020000000001);
+
+    private static byte[] Arp(MacAddress mac, string sender) => ArpPacket.BuildRequest(mac, IPAddress.Parse(sender), Sample.Server);
+
     [Fact]
-    public async Task 이웃_표에서_같은_장치의_항목만_읽는다()
+    public async Task Linux는_직접_보낸_ARP의_응답만_믿는다()
     {
-        const string header = "IP address       HW type     Flags       HW address            Mask     Device\n";
-        var table = header + "192.168.100.1    0x1         0x2         02:00:00:00:00:11     *        docker0\n";
-        var sent = 0;
-        using var probe = new LinuxArpProbe(() => table, _ =>
+        var target = IPAddress.Parse("192.168.100.50");
+        var socket = new FakePacketSocket
         {
-            sent++;
-            table += "192.168.100.1    0x1         0x0         00:00:00:00:00:00     *        eth0\n"
-                + "192.168.100.1    0x1         0x2         02:00:00:00:00:55     *        eth0\n";
-        }, "eth0", TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(20));
-        Assert.Equal(Found, await probe.ProbeAsync(Sample.Server, default));
-        Assert.Equal(1, sent);
-        Assert.Null(await probe.ProbeAsync(IPAddress.Parse("192.0.2.77"), default));
+            // 다른 주소의 것과 PC 자신의 것은 응답이 아니다
+            OnSend = _ => [Arp(Found, "192.168.100.51"), Arp(Own, "192.168.100.50"), [1, 2], Arp(Found, "192.168.100.50")],
+        };
+        using var probe = new LinuxArpProbe(() => socket, Own, Sample.Server, TimeSpan.FromMilliseconds(200));
+
+        Assert.Equal(Found, await probe.ProbeAsync(target, default));
+
+        Assert.True(ArpPacket.TryParse(socket.Sent[0], out var request));
+        Assert.Equal((Sample.Server, target, Own), (request!.SenderIp, request.TargetIp, request.SenderMac));
+        Assert.True(socket.Disposed);
     }
+
+    [Fact]
+    public async Task Linux에서_응답이_없으면_다시_묻고_null이다()
+    {
+        var socket = new FakePacketSocket();
+        using var probe = new LinuxArpProbe(() => socket, Own, Sample.Server, TimeSpan.FromMilliseconds(100));
+        Assert.Null(await probe.ProbeAsync(IPAddress.Parse("192.168.100.50"), default));
+        Assert.Equal(2, socket.Sent.Count);
+    }
+
+    [Fact]
+    public async Task Linux에서_소켓을_열지_못하면_null이다()
+    {
+        using var probe = new LinuxArpProbe(() => throw new IOException("no device"), Own, Sample.Server, TimeSpan.FromMilliseconds(100));
+        Assert.Null(await probe.ProbeAsync(Sample.Server, default));
+    }
+}
+
+/// <summary>보낼 때마다 받을 프레임을 정하는 패킷 소켓.</summary>
+internal sealed class FakePacketSocket : IPacketSocket
+{
+    private readonly Queue<byte[]> _incoming = new();
+    public Func<byte[], byte[][]> OnSend { get; set; } = _ => [];
+    public List<byte[]> Sent { get; } = [];
+    public bool Disposed { get; private set; }
+
+    public void Send(byte[] frame)
+    {
+        Sent.Add(frame);
+        foreach (var reply in OnSend(frame)) _incoming.Enqueue(reply);
+    }
+
+    public int Receive(byte[] buffer, int timeoutMs)
+    {
+        if (_incoming.TryDequeue(out var frame))
+        {
+            frame.CopyTo(buffer, 0);
+            return frame.Length;
+        }
+        Thread.Sleep(Math.Min(timeoutMs, 5));
+        return 0;
+    }
+
+    public void Dispose() => Disposed = true;
 }
