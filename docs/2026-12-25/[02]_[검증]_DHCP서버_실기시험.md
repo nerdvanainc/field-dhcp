@@ -1,6 +1,6 @@
 # DHCP 서버 실기 시험
 
-환경: Windows 11, USB 2.5GbE 유선 어댑터(자동 IP 설정 상태)에 Raspberry Pi(Debian 13, NetworkManager) 1대를 직접 연결. 커밋 e6560be의 `tools/DhcpCli`를 자립형 단일 파일로 게시해 UAC로 권한을 올려 실행했다. 서버 주소는 192.168.100.1/24.
+환경: Windows 11, USB 2.5GbE 유선 어댑터(자동 IP 설정 상태)에 Raspberry Pi(Debian 13, NetworkManager) 1대를 직접 연결. 커밋 cfc91d6의 `tools/DhcpCli`를 자립형 단일 파일로 게시해 UAC로 권한을 올려 실행했다. 서버 주소는 192.168.100.1/24.
 
 ## 결과
 
