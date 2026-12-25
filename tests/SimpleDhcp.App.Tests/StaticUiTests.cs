@@ -538,12 +538,16 @@ public class StaticUiTests
         Assert.Equal("192.168.101.1", h.Control.Starts[^1].Config.ServerAddress.ToString());
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task Long_after_the_stop_the_adapter_list_is_trusted_again()
     {
-        var h = await Running();
+        // 중지 때 스스로 하는 목록 새로 고침과 겹치지 않게 앱처럼 화면 스레드로 옮긴다
+        var h = new Harness(post: a => Dispatcher.UIThread.Post(a));
+        await h.StartAsync();
+        await Until(() => h.Vm.IsRunning);
         await h.Vm.FindAsync();
         await h.Vm.StopAsync();
+        await Until(() => !h.Vm.IsRunning);
         h.Advance(60);
         Show(h, AddressOrigin.Static, "192.168.0.10");
         await h.Vm.RefreshAdaptersAsync();
@@ -671,7 +675,6 @@ public class StaticUiTests
         var window = new MainWindow(h.Vm);
         window.Show();
         await h.StartAsync();
-        h.Control.Hear("eth", MacA, Far);
         h.Advance(31);
         Dispatcher.UIThread.RunJobs();
 
@@ -684,9 +687,13 @@ public class StaticUiTests
             Dispatcher.UIThread.RunJobs();
         }
 
-        Assert.True(Find<Control>("StaticBadge").IsEffectivelyVisible);
         Click(Find<Button>("AdviceFindButton"));
         await Until(() => h.Control.Finds.Count == 1 && !h.Vm.IsFinding);
+        h.Control.Hear("eth", MacA, Far);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Find<Control>("StaticBadge").IsEffectivelyVisible);
+        // 장비를 찾았으므로 요청이 없다는 줄은 내린다
+        Assert.False(h.Vm.HasAdvice);
         Click(Find<Button>("FindButton"));
         await Until(() => h.Control.Finds.Count == 2 && !h.Vm.IsFinding);
         Click(Find<Button>("ConnectButton"));

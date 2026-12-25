@@ -45,6 +45,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _restoring, _restorePending, _disposed;
     /// <summary>Windows 시간 서비스만 되돌리지 못한 상태. 다시 시작했다는 알림이 오면 풀린다.</summary>
     private bool _timeRestorePending;
+    /// <summary>복원을 묻는 창이 떠 있다. 트레이의 [시작]도 막는다.</summary>
+    private bool _offeringRestore;
     private DateTimeOffset _lastSound = DateTimeOffset.MinValue;
 
     public MainViewModel(AppData data, MainDependencies deps, CultureInfo ui)
@@ -90,7 +92,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsActive => _starting || _states.Values.Any(IsActiveState);
     public bool IsRunning => _states.ContainsValue(SessionState.Running);
     public bool CanEditNetwork => !IsActive && !_restoring;
-    public bool CanStart => CanEditNetwork && CheckedRows.Any();
+    public bool CanStart => CanEditNetwork && !_offeringRestore && CheckedRows.Any();
     public bool CanStop => IsActive && State != SessionState.Stopping;
     public bool CanRestore => (_restorePending || _timeRestorePending || State == SessionState.Faulted) && CanEditNetwork;
     /// <summary>시간 서버를 쓰는 동안 시간 서비스를 멈추는 OS(Windows)다.</summary>
@@ -241,11 +243,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         _restorePending = addresses;
         _timeRestorePending = time;
-        RaiseState();
         var offer = !time ? "restore_offer" : addresses ? "restore_offer_both" : "restore_offer_time";
-        if (Confirm is not null && await Confirm(new ConfirmRequest(L.RestoreTitle, L.Format(offer, detail).TrimEnd(),
-                L.Get(offer + "_risk"), L.Restore, L.Cancel)))
-            await RestoreAsync();
+        var accepted = false;
+        _offeringRestore = true;
+        try
+        {
+            RaiseState();
+            accepted = Confirm is not null && await Confirm(new ConfirmRequest(L.RestoreTitle,
+                L.Format(offer, detail).TrimEnd(), L.Get(offer + "_risk"), L.Restore, L.Cancel));
+        }
+        finally
+        {
+            _offeringRestore = false;
+            RaiseState();
+        }
+        if (accepted) await RestoreAsync();
     }
 
     public async Task RestoreAsync()
@@ -342,6 +354,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Remove(NoticeCodes.LinkDown, adapterId);
                 LinkChanged(adapterId, true);
                 RaiseState();
+                RescanDiscarded(adapterId);
                 return;
             case NoticeCodes.RestorePending:
                 _restorePending = true;

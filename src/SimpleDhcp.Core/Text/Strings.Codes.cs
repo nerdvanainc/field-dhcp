@@ -15,7 +15,7 @@ public static partial class Strings
         ("error.unverified", ("다른 DHCP 서버가 있는지 확인하지 못했습니다.", "Could not check for other DHCP servers.")),
         ("error.other-server-seen", ("장비가 다른 DHCP 서버({0})를 골라 서버를 중지했습니다.", "A device chose another DHCP server ({0}), so the server was stopped.")),
         ("error.restore-file-invalid", ("복원 파일이 손상되었습니다: {1}\n어댑터의 IP 설정을 직접 확인해 원래대로 되돌린 뒤, 파일을 확인하고 지우세요. 프로그램은 이 파일을 지우지 않습니다.", "The restore file is damaged: {1}\nCheck the adapter's IP settings yourself and set them back, then inspect and delete the file. The program does not delete it.")),
-        ("error.restore-failed", ("PC의 IP 설정을 되돌리지 못했습니다. [복원]을 다시 시도하세요.", "Could not restore the PC's IP settings. Try Restore again.")),
+        ("error.restore-failed", ("PC의 IP 설정을 되돌리지 못했습니다. 서버가 동작 중이면 [중지]한 뒤 [복원]을 누르세요.", "Could not restore the PC's IP settings. If the server is running, press Stop, then Restore.")),
         ("error.restore-file-delete-failed", ("복원 파일을 지우지 못했습니다.", "Could not delete the restore file.")),
         ("error.save-failed", ("복원 정보를 저장하지 못해 시작하지 않았습니다.", "Could not save the restore information, so nothing was changed.")),
         ("error.no-link", ("{0}에 연결된 케이블이 없습니다. 랜선과 장비 전원을 확인하세요.", "No link on {0}. Check the cable and the device's power.")),
@@ -79,7 +79,7 @@ public static partial class Strings
         ("notice.send-failed", ("장비에 응답을 보내지 못했습니다.", "Could not send a reply to the device.")),
         ("notice.packet-failed", ("받은 요청 하나를 처리하지 못했습니다.", "Could not process one request.")),
         ("notice.elevation-cancelled", ("권한 요청이 취소되었습니다. 아무것도 바꾸지 않았습니다.", "The permission request was cancelled. Nothing was changed.")),
-        ("notice.restore-pending", ("PC의 설정이 남아 있을 수 있습니다. [복원]을 누르세요. ({0})", "PC settings may be left over. Press Restore. ({0})")),
+        ("notice.restore-pending", ("PC의 설정이 남아 있을 수 있습니다. 서버가 동작 중이면 [중지]한 뒤 [복원]을 누르세요. ({0})", "PC settings may be left over. If the server is running, press Stop, then Restore. ({0})")),
 
         ("error.tftp-port-in-use", ("UDP 69번 포트를 다른 프로그램이 쓰고 있어 TFTP 서버를 끕니다. DHCP 서버는 계속 동작하며 부팅 파일 이름은 알리지 않습니다. {0}", "Another program is using UDP port 69, so the TFTP server is off. DHCP keeps running and no boot file name is sent. {0}")),
         ("error.tftp-firewall-failed", ("방화벽 규칙을 만들지 못해 TFTP 서버를 끕니다. DHCP 서버는 계속 동작하며 부팅 파일 이름은 알리지 않습니다.", "Could not add the firewall rule, so the TFTP server is off. DHCP keeps running and no boot file name is sent.")),
@@ -94,7 +94,7 @@ public static partial class Strings
         ("tftp-folder.missing", ("폴더가 없습니다. 폴더를 만들거나 다른 폴더를 고르세요.", "The folder does not exist. Create it or choose another folder.")),
         ("tftp-folder.unreadable", ("폴더를 읽을 수 없습니다. 권한을 확인하세요.", "The folder cannot be read. Check its permissions.")),
 
-        ("tftp.not-allowed", ("이 프로그램이 IP를 준 장비가 아님", "Not a device this program gave an address to")),
+        ("tftp.not-allowed", ("IP를 준 장비나 같은 대역의 고정 IP 장비가 아님", "Not given an address here, and not a static IP device in this subnet")),
         ("tftp.not-found", ("파일 없음", "File not found")),
         ("tftp.exists", ("같은 이름의 파일이 있어 덮어쓰지 않음", "A file with that name exists and is not overwritten")),
         ("tftp.write-disabled", ("받기를 허용하지 않음(설정에서 켜세요)", "Uploads are not allowed (turn them on in Settings)")),

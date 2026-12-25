@@ -121,7 +121,9 @@ internal sealed class FakeAdapters : IAdapterProvider
 {
     public List<AdapterInfo> List = [Make("eth", "Ethernet")];
     public event Action? Changed;
-    public IReadOnlyList<AdapterInfo> GetAdapters() => List.ToList();
+    /// <summary>목록 읽기를 늦추는 시험에서 쓴다.</summary>
+    public Func<IReadOnlyList<AdapterInfo>>? Get;
+    public IReadOnlyList<AdapterInfo> GetAdapters() => Get?.Invoke() ?? List.ToList();
     public void Raise() => Changed?.Invoke();
     public void Dispose() { }
 

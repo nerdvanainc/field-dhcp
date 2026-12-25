@@ -24,7 +24,7 @@ public sealed class ConnectionAdvisor(TimeProvider time)
     private readonly Dictionary<MacAddress, (DateTimeOffset First, DateTimeOffset Last)> _offers = [];
     private readonly HashSet<MacAddress> _granted = [];
     private readonly Queue<DateTimeOffset> _drops = new();
-    private bool _running, _linkUp, _requested, _exhausted;
+    private bool _running, _linkUp, _requested, _exhausted, _staticFound;
     private DateTimeOffset _linkSince;
     private long? _speed;
 
@@ -35,7 +35,7 @@ public sealed class ConnectionAdvisor(TimeProvider time)
         _granted.Clear();
         _drops.Clear();
         _running = _linkUp = true;
-        _requested = _exhausted = false;
+        _requested = _exhausted = _staticFound = false;
         _linkSince = time.GetUtcNow();
     }
 
@@ -56,8 +56,11 @@ public sealed class ConnectionAdvisor(TimeProvider time)
         // 케이블을 뽑았거나 장비를 바꿨을 수 있으므로 처음부터 다시 본다
         _offers.Clear();
         _granted.Clear();
-        _requested = _exhausted = false;
+        _requested = _exhausted = _staticFound = false;
     }
+
+    /// <summary>고정 IP 장비를 찾았다. DHCP 요청이 없는 까닭을 더 묻지 않는다.</summary>
+    public void StaticFound() => _staticFound = true;
 
     /// <param name="bitsPerSecond">모르거나 유선이 아니면 null.</param>
     public void SetSpeed(long? bitsPerSecond) => _speed = bitsPerSecond;
@@ -115,7 +118,7 @@ public sealed class ConnectionAdvisor(TimeProvider time)
             if (_exhausted) return new(AdviceKind.PoolExhausted);
             Forget(now);
             if (_offers.Values.Any(o => now - o.First >= NoAnswerAfter)) return new(AdviceKind.OfferNotAccepted);
-            if (!_requested && now - _linkSince >= NoRequestAfter) return new(AdviceKind.NoRequest);
+            if (!_requested && !_staticFound && now - _linkSince >= NoRequestAfter) return new(AdviceKind.NoRequest);
             return _speed is 10_000_000 or 100_000_000 ? new(AdviceKind.SlowLink, (int)(_speed.Value / 1_000_000)) : null;
         }
     }

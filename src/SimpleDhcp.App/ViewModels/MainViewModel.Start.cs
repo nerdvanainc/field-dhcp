@@ -13,7 +13,7 @@ public sealed partial class MainViewModel
     private static readonly string[] LaunchErrors =
     [
         ErrorCodes.PkexecMissing, ErrorCodes.HelperLaunchFailed, ErrorCodes.HelperTimeout,
-        ErrorCodes.HelperExited, ErrorCodes.HelperPeerRejected,
+        ErrorCodes.HelperExited, ErrorCodes.HelperPeerRejected, ErrorCodes.ProtocolError,
     ];
 
     /// <summary>시작을 기다리는 어댑터.</summary>
@@ -31,6 +31,8 @@ public sealed partial class MainViewModel
     {
         if (!CanStart) return;
         var rows = CheckedRows.ToList();
+        // 뽑힌 어댑터에 남겨 둔 실패 이유는 새로 시작하면 버린다
+        _parted.Clear();
         // 시간 서비스를 되돌리지 못했다는 안내는 다시 시작했다는 알림이 올 때까지 남긴다
         foreach (var message in Messages.Where(m => m.Code != ErrorCodes.TimeServiceStartFailed).ToList())
             Messages.Remove(message);
@@ -201,9 +203,10 @@ public sealed partial class MainViewModel
     {
         if (Confirm is null) return Task.FromResult(false);
         var connected = error.Code == ErrorCodes.ConnectedNetwork;
-        var message = connected
-            ? L.ConfirmConnected
-            : L.Format("confirm_unverified", error.Args.Count > 0 ? "(" + error.Args[0] + ")" : "");
+        // 링크가 없으면 검사할 수 없었던 까닭을 화면의 언어로 알린다
+        var reason = !row.Info.IsUp ? L.Get("confirm_unverified_nolink")
+            : error.Args.Count > 0 ? "(" + error.Args[0] + ")" : "";
+        var message = connected ? L.ConfirmConnected : L.Format("confirm_unverified", reason);
         return Confirm(new ConfirmRequest(L.ConfirmTitle, L.Format("confirm_adapter", row.Name) + "\n\n" + message,
             connected ? L.ConfirmConnectedRisk : L.ConfirmUnverifiedRisk, L.ConfirmContinue, L.Cancel));
     }

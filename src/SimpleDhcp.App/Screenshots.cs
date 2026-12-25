@@ -102,7 +102,7 @@ internal static partial class Screenshots
 
             await MultiAsync(shell, usb, File);
             await TimeServerAsync(shell, usb, File);
-            await TftpAsync(shell, folder, File);
+            await TftpAsync(shell, usb, folder, File);
             await StaticAsync(shell, usb, File);
 
             shell.Window.ShowExiting();
@@ -218,7 +218,7 @@ internal static partial class Screenshots
     }
 
     /// <summary>TFTP: 설정(정상, 오류), 최근 전송 목록(빈 것, 펼침, 좁은 창, 접음), 69번 사용 중.</summary>
-    private static async Task TftpAsync(AppShell shell, string folder, Func<string, string> file)
+    private static async Task TftpAsync(AppShell shell, AdapterItem usb, string folder, Func<string, string> file)
     {
         var vm = shell.Model;
         void Clear()
@@ -275,6 +275,23 @@ internal static partial class Screenshots
         Save(shell.Window, file("main-tftp-collapsed"));
         vm.TransfersExpanded = true;
         await Stop();
+
+        // 가장 작은 창: 어댑터 둘, TFTP, 알림이 있어도 장비 목록이 보인다
+        usb.IsChecked = true;
+        await vm.StartAsync();
+        await Task.Delay(3500);
+        vm.ShowSample(ErrorCodes.RestoreFileInvalid,
+            ["InvalidDataException: Invalid restore file: version", @"C:\ProgramData\SimpleDhcp\restore.json"],
+            NoticeCodes.FirewallManual, ["sudo ufw allow in on eth0 to any port 67 proto udp"]);
+        shell.Window.Width = 520;
+        shell.Window.Height = 360;
+        await Settle();
+        Save(shell.Window, file("main-small"));
+        shell.Window.Width = 640;
+        shell.Window.Height = 760;
+        await Stop();
+        usb.IsChecked = false;
+        Clear();
 
         shell.FailDemoTftp();
         Clear();

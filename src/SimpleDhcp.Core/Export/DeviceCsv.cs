@@ -56,7 +56,8 @@ public static class DeviceCsv
     private static string Cell(string value)
     {
         // 장비가 보낸 문자열과 별명이 Excel에서 수식으로 실행되지 않게 한다
-        if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r') value = "'" + value;
+        // 전각 문자도 수식으로 읽는 표 프로그램이 있다
+        if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '＝' or '＋' or '－' or '＠' or '\t' or '\r') value = "'" + value;
         return value.AsSpan().ContainsAny(",\"\r\n") || value.StartsWith(' ') || value.EndsWith(' ')
             ? "\"" + value.Replace("\"", "\"\"") + "\""
             : value;

@@ -42,13 +42,18 @@ public sealed partial class MainViewModel
         /// <summary>아직 알리지 않은 장비. 대역이 끝날 때 모아 알린다.</summary>
         public readonly List<DeviceCardViewModel> Pending = [];
         public readonly List<FindProblem> Problems = [];
+        /// <summary>이유 없이 끝까지 훑지 못한 어댑터.</summary>
+        public readonly List<string> Unfinished = [];
     }
 
-    private sealed record FindReport(int Found, int Known, bool Cancelled, IReadOnlyList<FindProblem> Problems);
+    private sealed record FindReport(int Found, int Known, bool Cancelled, IReadOnlyList<FindProblem> Problems,
+        IReadOnlyList<string> Unfinished, bool SearchedMany);
 
     private FindRun? _find;
     private FindReport? _report;
 
+    /// <summary>서버가 도는 동안 알려 온 고정 IP 장비. 훑기는 이미 알린 것도 다시 알린다.</summary>
+    private readonly HashSet<(string Adapter, MacAddress Mac, IPAddress Address)> _heard = [];
     /// <summary>[연결]에 성공한 (어댑터, 장비 IP).</summary>
     private readonly HashSet<(string, IPAddress)> _connected = [];
     /// <summary>[연결]로 PC에 넣은 주소.</summary>
@@ -113,7 +118,19 @@ public sealed partial class MainViewModel
     {
         if (_disposed || StateOf(adapterId) != SessionState.Running) return;
         var (mac, address) = (device.Mac, device.Address);
+        if (_advisors.TryGetValue(adapterId, out var advisor)) advisor.StaticFound();
+        UpdateAdvice();
         var card = Device(mac);
+        var again = !_heard.Add((adapterId, mac, address));
+        if (again && card is { IsStatic: true } && card.AdapterId == adapterId && card.StaticAddresses.Contains(address))
+        {
+            // 다시 응답한 것뿐이라 순서, 대표 IP, 확인 결과는 두고 마지막으로 본 때만 고친다
+            card.GrantedAt = _deps.Time.GetUtcNow();
+            card.IsOffline = false;
+            RefreshCard(card);
+            MarkSeen(mac);
+            return;
+        }
         var fresh = card is null;
         if (card is null)
         {
@@ -241,14 +258,14 @@ public sealed partial class MainViewModel
                 return ShowNames && find.Adapter is { } id ? NameOf(id) + ": " + text : text;
             }
             if (_report is not { } report) return "";
-            var lines = new List<string>
-            {
-                report.Cancelled ? L.Get("static_cancelled")
-                    : report.Found > 0 ? L.Format("static_found_count", report.Found)
-                    : report.Known > 0 ? L.Format("static_none_known", report.Known)
-                    : L.Get("static_none"),
-            };
-            if (report.Cancelled && report.Found > 0) lines.Add(L.Format("static_found_count", report.Found));
+            var lines = new List<string>();
+            if (report.Cancelled) lines.Add(L.Get("static_cancelled"));
+            // 다 훑지 못했으면 "장비가 없다"고 말하지 않는다
+            else if (report.Found == 0 && report.Unfinished.Count == 0)
+                lines.Add(report.Known > 0 ? L.Format("static_none_known", report.Known) : L.Get("static_none"));
+            if (report.Found > 0) lines.Add(L.Format("static_found_count", report.Found));
+            lines.AddRange(report.Unfinished.Select(id => report.SearchedMany || ShowNames
+                ? NameOf(id) + ": " + L.Get("static_unfinished") : L.Get("static_unfinished")));
             lines.AddRange(report.Problems.Select(Describe));
             return string.Join("\n", lines);
         }
@@ -309,9 +326,10 @@ public sealed partial class MainViewModel
                 find.Searched.Add(id);
                 RememberSweep(id, subnets);
                 RaiseState();
+                var finished = false;
                 try
                 {
-                    await Task.Run(() => _deps.Control.FindStaticAsync(id, subnets, token));
+                    finished = await Task.Run(() => _deps.Control.FindStaticAsync(id, subnets, token));
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception e)
@@ -323,6 +341,10 @@ public sealed partial class MainViewModel
                 await DeliverAsync();
                 if (_disposed) return;
                 FlushFound();
+                // 링크가 끊기면 오류 없이 false가 온다
+                if (!finished && !token.IsCancellationRequested
+                    && !find.Problems.Any(p => p.AdapterId == id && p.Kind == MessageKind.Error))
+                    find.Unfinished.Add(id);
             }
         }
         finally
@@ -334,7 +356,8 @@ public sealed partial class MainViewModel
                 if (find.Searched.Count > 0 && IsRunning)
                 {
                     var known = Devices.Count(c => c.IsStatic && c.AdapterId is { } id && find.Searched.Contains(id));
-                    _report = new(find.Found.Count, known, token.IsCancellationRequested, find.Problems);
+                    _report = new(find.Found.Count, known, token.IsCancellationRequested, find.Problems, find.Unfinished,
+                        find.Searched.Count > 1);
                 }
                 RaiseState();
             }
@@ -481,6 +504,7 @@ public sealed partial class MainViewModel
     private void StaticStopped(string adapterId, SessionState state)
     {
         _connected.RemoveWhere(c => c.Item1 == adapterId);
+        _heard.RemoveWhere(h => h.Adapter == adapterId);
         _added.RemoveAll(a => a.Adapter == adapterId);
         Remove(NoticeCodes.StaticAddressAdded, adapterId);
         foreach (var card in Devices.Where(c => c.IsStatic && c.AdapterId == adapterId)) card.ClearConnect();

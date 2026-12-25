@@ -15,6 +15,7 @@ public static partial class Strings
         ("ui.static_found_count", ("새로 찾은 장비 {0}개.", "New devices found: {0}.")),
         ("ui.static_none", ("새로 찾은 장비가 없습니다. 장비 전원을 껐다가 다시 켜 보세요.", "No new device found. Try turning the device off and on again.")),
         ("ui.static_none_known", ("새로 찾은 장비는 없습니다(이미 찾은 장비 {0}개). 찾는 장비가 없으면 전원을 껐다가 다시 켜 보세요.", "No new device (already found: {0}). If yours is missing, turn it off and on again.")),
+        ("ui.static_unfinished", ("찾기를 끝내지 못했습니다. 랜선 연결을 확인하고 다시 찾으세요.", "The search did not finish. Check the cable and search again.")),
         ("ui.static_found", ("찾음 {0}", "Found {0}")),
         ("ui.static_other_ips", ("다른 IP: {0}", "Other IPs: {0}")),
         ("ui.static_connect", ("연결", "Connect")),

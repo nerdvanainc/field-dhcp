@@ -22,6 +22,10 @@ public sealed partial class MainViewModel
     /// <summary>한 번이라도 본 어댑터의 이름. 없어진 어댑터의 알림에도 이름을 쓴다.</summary>
     private readonly Dictionary<string, string> _names = [];
 
+    /// <summary>동작 중에 뽑힌, 실패한 어댑터의 줄. 다시 꽂으면 [다시 시도]가 남아 있게 한다.</summary>
+    private readonly Dictionary<string, AdapterItem> _parted = [];
+    private int _listRequest, _listApplied;
+
     private void InitializeAdapters()
     {
         _data.Settings.Migrate();
@@ -97,6 +101,7 @@ public sealed partial class MainViewModel
     public async Task RefreshAdaptersAsync()
     {
         IReadOnlyList<AdapterInfo> list;
+        var request = ++_listRequest;
         try
         {
             // OS 명령을 쓰는 곳이 있어 화면 스레드 밖에서 읽는다
@@ -107,7 +112,9 @@ public sealed partial class MainViewModel
             Trace.TraceWarning("Cannot list adapters: {0}", e.Message);
             return;
         }
-        if (_disposed) return;
+        // 늦게 끝난 옛 요청의 목록은 버린다
+        if (_disposed || request < _listApplied) return;
+        _listApplied = request;
         ApplyAdapters(list);
     }
 
@@ -119,7 +126,7 @@ public sealed partial class MainViewModel
         var rows = present.Select(info =>
         {
             _names[info.Id] = info.Name;
-            var row = Row(info.Id) ?? new AdapterItem(this, info);
+            var row = Row(info.Id) ?? (_parted.Remove(info.Id, out var back) ? back : new AdapterItem(this, info));
             row.Info = WithoutTemporary(info);
             row.Missing = false;
             return row;
@@ -130,6 +137,9 @@ public sealed partial class MainViewModel
             gone.Missing = true;
             rows.Add(gone);
         }
+        if (IsActive)
+            foreach (var gone in Adapters.Where(a => !rows.Contains(a) && a.Checked && a.Errors.Count > 0))
+                _parted[gone.Id] = gone;
         if (!rows.SequenceEqual(Adapters))
         {
             Adapters.Clear();

@@ -297,9 +297,10 @@ public sealed partial class MainViewModel
             try
             {
                 var ports = _autoPorts;
-                _deps.Post(() => SetScan(card, ScanState.Scanning));
-                var result = await _deps.Scanner.ScanAsync(address, ports, _concurrency, null, null, linked.Token).ConfigureAwait(false);
                 var cancel = linked.Token;
+                // 그사이 중지하면 카드가 "확인 중"에 남으므로 취소된 뒤에는 바꾸지 않는다
+                _deps.Post(() => { if (!cancel.IsCancellationRequested) SetScan(card, ScanState.Scanning); });
+                var result = await _deps.Scanner.ScanAsync(address, ports, _concurrency, null, null, linked.Token).ConfigureAwait(false);
                 if (!cancel.IsCancellationRequested) _deps.Post(() => Apply(card, address, ports, result, user: false));
             }
             finally
@@ -317,6 +318,15 @@ public sealed partial class MainViewModel
         {
             Interlocked.Decrement(ref _pendingScans);
         }
+    }
+
+    /// <summary>
+    /// 고정 IP 장비는 재부팅해도 다시 알려 오지 않으므로, 링크가 끊겨 버린 확인을 다시 붙었을 때 건다.
+    /// </summary>
+    private void RescanDiscarded(string? adapterId)
+    {
+        foreach (var card in Devices.Where(c => c.IsStatic && c.AdapterId == adapterId && c.Scan == ScanState.Discarded).ToList())
+            ScanIfReachable(card, again: true);
     }
 
     private static void SetScan(DeviceCardViewModel card, ScanState state)
@@ -457,7 +467,9 @@ public sealed partial class MainViewModel
         if (card.Address is not { } address) return;
         if (ServiceCommands.Url(address, service.Info) is { } url)
         {
-            await OpenUriAsync(url);
+            if (await OpenUriAsync(url)) return;
+            var copied = await CopyTextAsync(url.ToString());
+            ShowOnCard(card, L.Format(copied ? "about_open_failed" : "open_failed", url));
         }
         else if (ServiceCommands.Command(address, service.Info, _data.Settings.SshUser) is { } command)
             await OpenTerminalAsync(card, address, service.Info, command);
@@ -516,18 +528,24 @@ public sealed partial class MainViewModel
     public Task CopyMacAsync(DeviceCardViewModel card) => CopyAsync(card, card.MacText, L.Copied);
     public Task CopyHostAsync(DeviceCardViewModel card) => CopyAsync(card, card.HostName, L.Copied);
 
-    public async Task CopyTextAsync(string text)
+    /// <summary>복사하지 못하면 false.</summary>
+    public async Task<bool> CopyTextAsync(string text)
     {
-        if (SetClipboard is null || text.Length == 0) return;
-        try { await SetClipboard(text); }
-        catch (Exception e) { Trace.TraceWarning("Cannot copy: {0}", e.Message); }
+        if (SetClipboard is null || text.Length == 0) return false;
+        try
+        {
+            await SetClipboard(text);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Trace.TraceWarning("Cannot copy: {0}", e.Message);
+            return false;
+        }
     }
 
     private async Task CopyAsync(DeviceCardViewModel card, string text, string shown)
-    {
-        await CopyTextAsync(text);
-        ShowOnCard(card, shown);
-    }
+        => ShowOnCard(card, await CopyTextAsync(text) ? shown : L.Get("copy_failed"));
 
     /// <summary>카드 아래에 잠깐 보인다.</summary>
     private void ShowOnCard(DeviceCardViewModel card, string shown)

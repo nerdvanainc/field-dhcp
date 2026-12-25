@@ -55,6 +55,10 @@ public sealed class DeviceCsvTests
     [InlineData("@SUM(A1)")]
     [InlineData("\tx")]
     [InlineData("\rx")]
+    [InlineData("＝1+1")]
+    [InlineData("＋82")]
+    [InlineData("－cmd")]
+    [InlineData("＠SUM(A1)")]
     public void 수식으로_시작하는_문자열은_별명까지_작은따옴표를_붙인다(string value)
     {
         var body = DeviceCsv.Build([Row(alias: value, host: value, vendor: value)], "en", Kst).Split("Services\r\n")[1];

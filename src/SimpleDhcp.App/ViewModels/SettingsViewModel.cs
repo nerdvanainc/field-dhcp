@@ -66,7 +66,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         TerminalProgram = s.TerminalProgram;
         TerminalArguments = s.TerminalArguments;
         LanguageIndex = s.Language switch { "ko" => 1, "en" => 2, _ => 0 };
-        foreach (var (mac, address) in main.Data.Reservations.OrderBy(p => p.Value, StringComparer.Ordinal))
+        LoadReservations(main.Data.Reservations);
+    }
+
+    /// <summary>창에 보인 예약. 저장할 때 이것과 달라진 것만 지금의 예약에 적용한다.</summary>
+    private Dictionary<string, string> _shown = [];
+
+    private void LoadReservations(IReadOnlyDictionary<string, string> reservations)
+    {
+        _shown = new(reservations);
+        Reservations.Clear();
+        foreach (var (mac, address) in reservations.OrderBy(p => p.Value, StringComparer.Ordinal))
             Reservations.Add(new ReservationRow(L) { Mac = mac, Address = address });
     }
 
@@ -142,8 +152,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         var ports = Ports.Trim();
         PortsError = ports.Length == 0 || KnownPorts.TryParseList(ports, out _) ? "" : L.ErrPorts;
         var subnets = CheckSubnets();
+        var typed = new Dictionary<string, string>();
+        ReservationError = CheckReservations(typed);
         var reservations = new Dictionary<string, string>();
-        ReservationError = CheckReservations(reservations);
+        if (ReservationError.Length == 0) ReservationError = Merge(typed, reservations);
         var user = SshUser.Trim();
         SshUserError = Core.Services.SshUser.IsValid(user) ? "" : L.ErrSshUser;
         var program = TerminalProgram.Trim();
@@ -195,6 +207,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.TerminalArguments = arguments;
         s.Language = LanguageIndex switch { 1 => "ko", 2 => "en", _ => "auto" };
         _main.Data.Reservations = reservations;
+        // 창은 열린 채이므로 합친 결과를 보여 주고 다음 저장의 기준으로 삼는다
+        LoadReservations(reservations);
         _ = _main.SettingsSavedAsync();
 
         NeedsRestart = _main.NeedsRestart;
@@ -234,7 +248,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private string CheckReservations(Dictionary<string, string> result)
     {
-        if (Reservations.Count > MaxReservations) return CodeText.Error("too-many-reservations", ["256"], L.Language).Text;
+        if (Reservations.Count > MaxReservations) return TooMany();
         var used = new HashSet<string>();
         foreach (var row in Reservations)
         {
@@ -244,12 +258,31 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (!MacAddress.TryParse(macText, out var mac) || !mac.IsUnicastDevice) return L.Format("err_mac", macText);
             if (MainViewModel.ParseAddress(addressText) is not { } address) return L.Format("err_row", mac, L.ErrAddress);
             if (result.ContainsKey(mac.ToString()) || !used.Add(addressText)) return L.Format("err_duplicate", mac + " " + addressText);
-            var unchanged = _main.Data.Reservations.TryGetValue(mac.ToString(), out var saved) && saved == addressText;
+            var unchanged = _shown.TryGetValue(mac.ToString(), out var saved) && saved == addressText;
             if (!unchanged && ReservationRule(mac, address) is { } code) return L.Format("err_row", mac, Rule(code));
             result[mac.ToString()] = addressText;
         }
         return "";
     }
+
+    /// <summary>
+    /// 지금의 예약에 창에서 더하거나 바꾸거나 지운 것만 적용한다. 창을 연 뒤 카드에서 한 것은 남고,
+    /// 같은 MAC을 양쪽에서 바꿨으면 창의 값이 이긴다.
+    /// </summary>
+    private string Merge(Dictionary<string, string> typed, Dictionary<string, string> result)
+    {
+        foreach (var (mac, address) in _main.Data.Reservations) result[mac] = address;
+        foreach (var mac in _shown.Keys.Where(m => !typed.ContainsKey(m))) result.Remove(mac);
+        foreach (var (mac, address) in typed)
+            if (!_shown.TryGetValue(mac, out var shown) || shown != address) result[mac] = address;
+        if (result.Count > MaxReservations) return TooMany();
+        var twice = result.GroupBy(p => p.Value).FirstOrDefault(g => g.Count() > 1);
+        // 창에 없는 예약과 겹칠 수 있어 양쪽의 MAC을 모두 적는다
+        return twice is null ? ""
+            : L.Format("err_duplicate", string.Join(", ", twice.Select(p => p.Key)) + " " + twice.Key);
+    }
+
+    private string TooMany() => CodeText.Error("too-many-reservations", ["256"], L.Language).Text;
 
     /// <summary>고른 어댑터 어느 대역에도 쓸 수 없으면 그 이유. 대역이 든 어댑터의 것을 먼저 고른다.</summary>
     private string? ReservationRule(MacAddress mac, IPAddress address)

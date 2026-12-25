@@ -10,8 +10,8 @@ public sealed partial class SettingsViewModel
     public async Task OpenWebsiteAsync()
     {
         if (await _main.OpenUriAsync(new Uri(AppInfo.Website))) return;
-        await _main.CopyTextAsync(AppInfo.Website);
-        StatusText = L.Format("about_open_failed", AppInfo.Website);
+        var copied = await _main.CopyTextAsync(AppInfo.Website);
+        StatusText = L.Format(copied ? "about_open_failed" : "open_failed", AppInfo.Website);
         Raise(nameof(StatusText));
     }
 }
