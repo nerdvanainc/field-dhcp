@@ -4,7 +4,8 @@ using SimpleDhcp.Core.Diagnostics;
 namespace SimpleDhcp.App.ViewModels;
 
 /// <summary>장비 목록 위의 진단 한 줄. 어댑터마다 따로 본다.</summary>
-public sealed record AdviceItem(string AdapterId, AdviceKind Kind, string Text, bool IsInfo);
+public sealed record AdviceItem(string AdapterId, AdviceKind Kind, string Text, bool IsInfo,
+    bool ShowFind = false, string FindText = "", string FindHint = "");
 
 /// <summary>연결 진단(설계 10장).</summary>
 public sealed partial class MainViewModel
@@ -66,7 +67,8 @@ public sealed partial class MainViewModel
             if (advisor.Current is not { } advice) continue;
             var text = ShowNames ? NameOf(id) + ": " + Text(advice) : Text(advice);
             // 속도 안내는 오류가 아니라 참고 정보다
-            latest.Add(new(id, advice.Kind, text, advice.Kind == Core.Diagnostics.AdviceKind.SlowLink));
+            latest.Add(new(id, advice.Kind, text, advice.Kind == Core.Diagnostics.AdviceKind.SlowLink,
+                advice.Kind == Core.Diagnostics.AdviceKind.NoRequest && !IsFinding, L.StaticFind, L.StaticFindHint));
         }
         if (latest.SequenceEqual(_advices)) return;
         _advices = latest;

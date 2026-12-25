@@ -3,7 +3,7 @@ using SimpleDhcp.Core.Text;
 namespace SimpleDhcp.App.ViewModels;
 
 /// <summary>XAML이 바인딩하는 화면 문구. 언어가 바뀌면 새 객체로 바꾼다.</summary>
-public sealed class UiText(string language)
+public sealed partial class UiText(string language)
 {
     public string Language => language;
     public string Get(string name) => Strings.Get("ui." + name, language);

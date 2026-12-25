@@ -138,6 +138,11 @@ public partial class MainWindow : Window
 
     private void Transfers_Click(object? sender, RoutedEventArgs e) => _vm.TransfersExpanded = !_vm.TransfersExpanded;
 
+    private async void AdviceFind_Click(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as StyledElement)?.DataContext is AdviceItem advice) await _vm.FindAsync(advice.AdapterId);
+    }
+
     private void Virtual_Click(object? sender, RoutedEventArgs e) => _vm.ShowVirtual = !_vm.ShowVirtual;
 
     private void Settings_Click(object? sender, RoutedEventArgs e) => SettingsRequested?.Invoke();

@@ -61,6 +61,9 @@ public static class CodeText
             case "error." + ErrorCodes.TftpServerFailed:
             case "error." + ErrorCodes.HelperLaunchFailed:
             case "error." + ErrorCodes.HelperExited:
+            case "error." + ErrorCodes.ListenFailed:
+            case "error." + ErrorCodes.FindFailed:
+            case "error." + ErrorCodes.ConnectFailed:
             case "notice." + NoticeCodes.Unverified:
             case "notice." + NoticeCodes.FirewallManual:
             case "notice." + NoticeCodes.AddressReapplyFailed:
@@ -68,6 +71,10 @@ public static class CodeText
             case "notice." + NoticeCodes.SendFailed:
             case "notice." + NoticeCodes.PacketFailed:
                 detail = first.Length > 0 ? first : null;
+                break;
+            case "error." + ErrorCodes.TemporaryRemoveFailed:
+            case "notice." + NoticeCodes.FindSkippedFailed:
+                detail = second.Length > 0 ? second : null;
                 break;
         }
         return (string.Format(CultureInfo.InvariantCulture, T(key), first, second).TrimEnd() + suffix, detail);

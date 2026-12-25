@@ -315,6 +315,28 @@ public sealed class TftpUiTests : IDisposable
     private static T Named<T>(Window window, string name) where T : Control
         => window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
 
+    /// <summary>전송 작업들은 화면 스레드 밖에서 묻는다. 그 어댑터에서 통신할 수 있는 고정 IP 장비만 허용한다.</summary>
+    [Fact]
+    public async Task A_static_device_may_use_tftp_only_while_it_is_reachable()
+    {
+        var h = await Running();
+        var (near, far) = (IPAddress.Parse("192.168.100.50"), IPAddress.Parse("192.168.0.50"));
+        bool Allowed(IPAddress ip, string id = "eth") => Task.Run(() => h.Vm.Tftp.IsAllowed(id, ip)).Result;
+        Assert.False(Allowed(near));
+        h.Control.Hear("eth", MacA, near.ToString());
+        h.Control.Hear("eth", MacB, far.ToString());
+        Assert.True(Allowed(near));
+        Assert.False(Allowed(near, "usb"));
+        Assert.False(Allowed(far));
+        await h.Vm.ConnectAsync(h.Card(MacB));
+        Assert.True(Allowed(far));
+        // DHCP로 바뀐 장비의 옛 주소
+        h.Grant(MacA, "192.168.100.100");
+        Assert.False(Allowed(near));
+        await h.Vm.StopAsync();
+        Assert.False(Allowed(far));
+    }
+
     [AvaloniaFact]
     public async Task Settings_window_has_the_tftp_controls_with_the_warning_below_the_box()
     {

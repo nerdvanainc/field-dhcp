@@ -54,8 +54,7 @@ public sealed class TftpService : IDisposable
     public event Action<TftpUpdate>? Transfer;
 
     /// <summary>
-    /// 이 프로그램이 IP를 주지 않았지만 요청을 받을 장비. 고정 IP 장비를 [연결]하는 기능이 생기면 여기에 붙인다
-    /// (설계 13장). 여러 스레드에서 부른다.
+    /// 이 프로그램이 IP를 주지 않았지만 요청을 받을 장비(통신할 수 있는 고정 IP 장비, 설계 13장). 여러 스레드에서 부른다.
     /// </summary>
     public Func<string, IPAddress, bool> IsLinkedDevice { get; set; } = (_, _) => false;
 

@@ -34,8 +34,8 @@ public sealed partial class MainViewModel
     internal IReadOnlyList<DeviceRow> ExportRows() => Devices.Where(c => _seen.ContainsKey(c.Mac)).Select(card =>
     {
         var record = _data.Leases.FirstOrDefault(r => r.Mac == card.MacText);
-        return new DeviceRow(card.Alias, card.IpText, card.MacText, card.Vendor, card.HostName, DeviceKind.Dhcp,
-            record?.FirstSeenAt, _seen[card.Mac], card.Services.Select(s => s.Info).ToList(),
+        return new DeviceRow(card.Alias, card.IpText, card.MacText, card.Vendor, card.HostName, card.IsStatic ? DeviceKind.Static : DeviceKind.Dhcp,
+            card.IsStatic ? card.FirstFoundAt : record?.FirstSeenAt, _seen[card.Mac], card.Services.Select(s => s.Info).ToList(),
             card.AdapterId is { } id ? NameOf(id) : "");
     }).ToList();
 

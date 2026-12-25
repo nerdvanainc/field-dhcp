@@ -15,6 +15,8 @@ internal sealed class StaticWork
     private const int MaxReported = 256, MaxObserved = 1024, MaxConnected = 8, Candidates = 10, SweepThreads = 128;
     private const int SweepPrefix = 24, MinPrefix = 16, MaxPrefix = 30;
     private static readonly TimeSpan CacheTime = TimeSpan.FromSeconds(5);
+    /// <summary>IP를 준 직후 이 시간 동안은 다른 IP로 온 ARP를 옛것으로 본다.</summary>
+    private static readonly TimeSpan GrantLag = TimeSpan.FromSeconds(10);
 
     private readonly ServerManager _host;
     private readonly SessionDependencies _deps;
@@ -222,9 +224,7 @@ internal sealed class StaticWork
             lock (_gate)
                 if (_observed.Count < MaxObserved) _observed.Add(address);
         }
-        // 이 서버가 IP를 준 장비. 받은 직후의 충돌 확인도 여기서 빠진다
-        var now = _deps.Time.GetUtcNow();
-        if (_leases().Any(l => l.Mac == mac && (l.ExpiresAt > now || l.Address.Equals(address)))) return;
+        if (_leases().FirstOrDefault(l => l.Mac == mac) is { } lease && UsesLease(lease, address, probe)) return;
 
         var full = false;
         lock (_gate)
@@ -239,6 +239,19 @@ internal sealed class StaticWork
         }
         if (full) Tell(NoticeCodes.StaticDeviceLimit, MaxReported.ToString(CultureInfo.InvariantCulture));
         else _host.Raise(Id, new StaticDevice(mac, address));
+    }
+
+    /// <summary>이 서버가 IP를 준 장비가 DHCP로 쓰는 중인지. 임대가 남았어도 다른 IP를 쓰면 고정 IP로 바꾼 것이다.</summary>
+    private bool UsesLease(Lease lease, IPAddress address, bool probe)
+    {
+        if (lease.Address.Equals(address)) return true;
+        var now = _deps.Time.GetUtcNow();
+        if (lease.ExpiresAt <= now) return false;
+        // 묻기만 한 것은 아직 쓰는 IP가 아니다. 169.254는 DHCP와 함께 쓰는 장비가 있다
+        if (probe || address.GetAddressBytes() is [169, 254, ..]) return true;
+        // 받기 전에 보낸 옛 IP의 ARP가 늦게 올 수 있다
+        var sinceGrant = now - (lease.ExpiresAt - _session.Config.LeaseTime);
+        return sinceGrant >= TimeSpan.Zero && sinceGrant < GrantLag;
     }
 
     // ---- PC의 주소 ----

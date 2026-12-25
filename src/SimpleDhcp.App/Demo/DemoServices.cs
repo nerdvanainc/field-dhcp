@@ -54,7 +54,7 @@ internal static class DemoData
 
 /// <summary>권한도 네트워크도 쓰지 않는 서버. 잠시 뒤 가짜 장비에 IP를 준 것처럼 알린다.</summary>
 /// <param name="beforeGrant">첫 어댑터의 첫 OFFER와 부여 사이의 기다림. 그동안 연결 진단 안내가 보인다.</param>
-internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<CancellationToken, Task> beforeGrant) : IServerControl
+internal sealed partial class DemoControl(TimeProvider time, TimeSpan step, Func<CancellationToken, Task> beforeGrant) : IServerControl
 {
     private readonly Dictionary<string, (SessionState State, CancellationTokenSource Run)> _running = [];
 
@@ -83,14 +83,6 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
     public bool FailTftp { get; set; }
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
-    public event Action<string, StaticDevice>? StaticDeviceFound { add { } remove { } }
-    public event Action<string, FindProgress>? FindProgressChanged { add { } remove { } }
-    public Task<bool> FindStaticAsync(string adapterId, IReadOnlyList<string> subnets, CancellationToken cancel = default)
-        => Task.FromResult(false);
-    public Task CancelFindAsync(string adapterId, CancellationToken cancel = default) => Task.CompletedTask;
-    public Task<bool> ConnectStaticAsync(string adapterId, IPAddress device, int prefix = 24, CancellationToken cancel = default)
-        => Task.FromResult(false);
-
     private void Set(string id, SessionState state, CancellationTokenSource run)
     {
         lock (_running) _running[id] = (state, run);
@@ -127,7 +119,7 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
         {
             return false;
         }
-        _ = GrantAsync(id, request.Config.TimeServer, run.Token);
+        if (!NoDevices) _ = GrantAsync(id, request.Config.TimeServer, run.Token);
         return true;
     }
 

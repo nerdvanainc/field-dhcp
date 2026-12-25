@@ -61,6 +61,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Ports = s.Ports;
         Concurrency = s.ScanConcurrency.ToString(CultureInfo.InvariantCulture);
         NotifySound = s.NotifySound;
+        LoadSubnets(s.StaticSubnets);
         SshUser = s.SshUser;
         TerminalProgram = s.TerminalProgram;
         TerminalArguments = s.TerminalArguments;
@@ -140,6 +141,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         DnsError = dns.Length <= MaxDns && dns.All(d => MainViewModel.ParseAddress(d) is not null) ? "" : L.ErrDns;
         var ports = Ports.Trim();
         PortsError = ports.Length == 0 || KnownPorts.TryParseList(ports, out _) ? "" : L.ErrPorts;
+        var subnets = CheckSubnets();
         var reservations = new Dictionary<string, string>();
         ReservationError = CheckReservations(reservations);
         var user = SshUser.Trim();
@@ -157,7 +159,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         BootFileError = boot.Length == 0 || DhcpConfigRules.IsBootFile(boot) ? "" : Rule("boot-file");
 
         var ok = new[] { TftpFolderError, BootFileError, PoolError, LeaseError, ConcurrencyError, DnsError, PortsError, ReservationError,
-            SshUserError, TerminalProgramError, TerminalArgumentsError }.All(e => e.Length == 0);
+            SshUserError, TerminalProgramError, TerminalArgumentsError, SubnetsError }.All(e => e.Length == 0);
         if (!ok)
         {
             StatusText = "";
@@ -187,6 +189,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.Ports = ports;
         s.ScanConcurrency = concurrency;
         s.NotifySound = NotifySound;
+        s.StaticSubnets = subnets;
         s.SshUser = user;
         s.TerminalProgram = program;
         s.TerminalArguments = arguments;

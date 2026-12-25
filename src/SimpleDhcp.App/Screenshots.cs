@@ -12,7 +12,7 @@ using SimpleDhcp.Platform;
 namespace SimpleDhcp.App;
 
 /// <summary>--demo --screenshot: 창들을 PNG로 그리고 끝낸다.</summary>
-internal static class Screenshots
+internal static partial class Screenshots
 {
     private const double Scale = 1.25;
 
@@ -103,6 +103,7 @@ internal static class Screenshots
             await MultiAsync(shell, usb, File);
             await TimeServerAsync(shell, usb, File);
             await TftpAsync(shell, folder, File);
+            await StaticAsync(shell, usb, File);
 
             shell.Window.ShowExiting();
             await Settle();

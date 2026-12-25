@@ -120,7 +120,7 @@ public sealed partial class MainViewModel
         {
             _names[info.Id] = info.Name;
             var row = Row(info.Id) ?? new AdapterItem(this, info);
-            row.Info = info;
+            row.Info = WithoutTemporary(info);
             row.Missing = false;
             return row;
         }).ToList();

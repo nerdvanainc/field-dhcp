@@ -46,7 +46,7 @@ public sealed class ServiceViewModel
 public enum ScanState { None, Waiting, Scanning, Done, Discarded, Failed }
 
 /// <summary>DHCP로 IP를 준 장비.</summary>
-public sealed class DeviceCardViewModel(MacAddress mac, UiText l) : CardViewModel(mac)
+public sealed partial class DeviceCardViewModel(MacAddress mac, UiText l) : CardViewModel(mac)
 {
     public UiText L { get; private set; } = l;
     public IPAddress? Address { get; internal set; }
@@ -65,7 +65,7 @@ public sealed class DeviceCardViewModel(MacAddress mac, UiText l) : CardViewMode
     /// <summary>둘 이상 동작 중일 때 보이는 이름.</summary>
     public string AdapterName { get; internal set; } = "";
     public bool HasAdapterName => AdapterName.Length > 0;
-    public string GrantedText => L.Format("granted", GrantedAt.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
+    public string GrantedText => IsStatic ? FoundText : L.Format("granted", GrantedAt.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
         + (IsOffline ? " · " + L.Offline : "");
     /// <summary>시간 서버에서 마지막으로 시각을 받아 간 때. 저장하지 않는다.</summary>
     public string TimeText { get; private set; } = "";

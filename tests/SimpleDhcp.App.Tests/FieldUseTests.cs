@@ -75,7 +75,7 @@ public class FieldUseTests
     }
 
     [AvaloniaFact]
-    public async Task The_advice_line_is_drawn_above_the_devices_without_a_button()
+    public async Task The_advice_line_is_drawn_above_the_devices_with_the_find_button()
     {
         var h = new Harness();
         var window = new MainWindow(h.Vm);
@@ -87,7 +87,7 @@ public class FieldUseTests
         h.Advance(30);
         Dispatcher.UIThread.RunJobs();
         Assert.True(line.IsEffectivelyVisible);
-        Assert.Empty(line.GetVisualDescendants().OfType<Button>());
+        Assert.Equal("AdviceFindButton", Assert.Single(line.GetVisualDescendants().OfType<Button>()).Name);
         window.CloseForExit();
     }
 

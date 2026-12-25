@@ -12,7 +12,7 @@ using SimpleDhcp.Platform;
 
 namespace SimpleDhcp.App.Tests;
 
-internal sealed class FakeControl : IServerControl
+internal sealed partial class FakeControl : IServerControl
 {
     private readonly Dictionary<string, SessionState> _states = [];
 
@@ -34,16 +34,8 @@ internal sealed class FakeControl : IServerControl
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed;
     public void Serve(string id, string ip) => TimeServed?.Invoke(id, IPAddress.Parse(ip));
-    public event Action<string, StaticDevice>? StaticDeviceFound { add { } remove { } }
-    public event Action<string, FindProgress>? FindProgressChanged { add { } remove { } }
-    public Task<bool> FindStaticAsync(string adapterId, IReadOnlyList<string> subnets, CancellationToken cancel = default)
-        => Task.FromResult(false);
-    public Task CancelFindAsync(string adapterId, CancellationToken cancel = default) => Task.CompletedTask;
-    public Task<bool> ConnectStaticAsync(string adapterId, IPAddress device, int prefix = 24, CancellationToken cancel = default)
-        => Task.FromResult(false);
     public event Action<string, TftpDatagram>? TftpRequested;
     public void Ask(string id, IPEndPoint from, byte[] data) => TftpRequested?.Invoke(id, new TftpDatagram(data, from));
-
     public void Seen(DhcpActivityKind kind, MacAddress mac) => SeenOn(AdapterId, kind, mac);
     public void SeenOn(string id, DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(id, new DhcpActivity(kind, mac));
 
