@@ -21,6 +21,7 @@ public sealed class IpcProtocolTests
             new NoticeMessage("link-down", ["eth0"]), new ErrorMessage("other-server", ["192.168.100.9"]),
             new ActivityMessage("a", "Offer", "02:00:00:00:00:99"), new StopCommand(5, "a"),
             new TimeServedMessage("a", "192.168.100.100"),
+            new TftpRequestMessage("a", "192.168.100.100", 40000, [0, 1, 97, 0]),
         ];
         var stream = new MemoryStream();
         var writer = new LineChannel(stream);

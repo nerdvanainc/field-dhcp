@@ -105,6 +105,16 @@ public sealed class UiText(string language)
     public string SetRemove => Get("set_remove");
     public string SetTimeServer => Get("set_time_server");
     public string SetTimeServerNote => Get("set_time_server_note");
+    public string SetTftp => Get("set_tftp");
+    public string SetTftpNote => Get("set_tftp_note");
+    public string SetTftpFolder => Get("set_tftp_folder");
+    public string SetTftpBrowse => Get("set_tftp_browse");
+    public string SetTftpWrite => Get("set_tftp_write");
+    public string SetBootFile => Get("set_boot_file");
+    public string SetBootFileHint => Get("set_boot_file_hint");
+    public string SetBootNeedsTftp => Get("set_boot_needs_tftp");
+    public string TftpRecent => Get("tftp_recent");
+    public string TftpNone => Get("tftp_none");
     public string SetSound => Get("set_sound");
     public string SetListen => Get("set_listen");
     public string SetLanguage => Get("set_language");

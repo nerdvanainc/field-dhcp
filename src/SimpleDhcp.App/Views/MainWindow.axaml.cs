@@ -136,6 +136,8 @@ public partial class MainWindow : Window
         if ((sender as StyledElement)?.DataContext is AdapterItem row) await _vm.RetryAsync(row);
     }
 
+    private void Transfers_Click(object? sender, RoutedEventArgs e) => _vm.TransfersExpanded = !_vm.TransfersExpanded;
+
     private void Virtual_Click(object? sender, RoutedEventArgs e) => _vm.ShowVirtual = !_vm.ShowVirtual;
 
     private void Settings_Click(object? sender, RoutedEventArgs e) => SettingsRequested?.Invoke();

@@ -90,7 +90,7 @@
     </Window.DataTemplates>
 
     <Panel>
-        <Grid RowDefinitions="Auto,Auto,Auto,*">
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
             <Border Background="{StaticResource BgBrush}" BorderBrush="{StaticResource BorderLineBrush}" BorderThickness="0,0,0,1" Padding="14,12,14,8">
                 <StackPanel Spacing="8">
                     <!-- 열 너비는 아래 어댑터 줄과 맞춘다 -->
@@ -204,6 +204,51 @@
                     <TextBlock Classes="muted" Text="{Binding L.Empty}" IsVisible="{Binding IsEmpty}" Margin="18,14" TextWrapping="Wrap"/>
                 </StackPanel>
             </ScrollViewer>
+            <!-- TFTP의 최근 전송. 켜져 있거나 기록이 있을 때만 -->
+            <Border x:Name="TransferPanel" Grid.Row="4" IsVisible="{Binding ShowTransfers}" BorderThickness="0,1,0,0"
+                    BorderBrush="{StaticResource BorderLineBrush}" Padding="10,4,10,6">
+                <StackPanel Spacing="2">
+                    <Button x:Name="TransferToggle" Classes="flat" HorizontalAlignment="Left" Click="Transfers_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding TransfersToggle}"/>
+                            <TextBlock Text="{Binding TransfersTitle}" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Button>
+                    <ScrollViewer x:Name="TransferScroll" IsVisible="{Binding TransfersExpanded}" MaxHeight="172"
+                                  HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
+                        <StackPanel Margin="6,0,14,0">
+                            <TextBlock Classes="muted small" Text="{Binding L.TftpNone}" IsVisible="{Binding !HasTransfers}"
+                                       TextWrapping="Wrap"/>
+                            <ItemsControl ItemsSource="{Binding Transfers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:TransferItem">
+                                        <StackPanel Margin="0,2,0,3">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Classes="small" Text="{Binding File}" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding File}"/>
+                                                <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding Direction}" Margin="8,0,0,0"/>
+                                            </Grid>
+                                            <Grid ColumnDefinitions="*,Auto,Auto">
+                                                <TextBlock Classes="muted small" Text="{Binding Device}" TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding Device}"/>
+                                                <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding ProgressText}" Margin="8,0,0,0"/>
+                                                <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding SpeedText}" Margin="8,0,0,0"/>
+                                            </Grid>
+                                            <Grid ColumnDefinitions="Auto,*">
+                                                <TextBlock Classes="small" Classes.error="{Binding IsError}" Text="{Binding Result}"
+                                                           TextWrapping="Wrap" MaxWidth="460"/>
+                                                <ProgressBar Grid.Column="1" Height="4" MinWidth="60" Margin="8,0,0,0" Maximum="100"
+                                                             Value="{Binding Percent}" IsVisible="{Binding HasPercent}"
+                                                             VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
         </Grid>
         <Border x:Name="ExitOverlay" IsVisible="False" Background="#E01E2127">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" Margin="30">

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using SimpleDhcp.App.ViewModels;
 
 namespace SimpleDhcp.App.Views;
@@ -17,6 +18,16 @@ public partial class SettingsWindow : Window
         _vm = vm;
         InitializeComponent();
         DataContext = vm;
+    }
+
+    private async void Browse_Click(object? sender, RoutedEventArgs e)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = _vm.L.SetTftpFolder, AllowMultiple = false,
+        });
+        // 취소했거나 파일 시스템에 없는 위치면 그대로 둔다
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) _vm.TftpFolder = path;
     }
 
     private void Save_Click(object? sender, RoutedEventArgs e)

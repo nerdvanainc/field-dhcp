@@ -465,6 +465,8 @@ public sealed class ServerSessionTests : IAsyncLifetime
         public Task CloseAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
         public Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c) => Task.FromResult<string?>(null);
         public Task CloseTimeServerAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
+        public Task<string?> OpenTftpServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c) => Task.FromResult<string?>(null);
+        public Task CloseTftpServerAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
         public async Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c)
         {
             Entered.TrySetResult();

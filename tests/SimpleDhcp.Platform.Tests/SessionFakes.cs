@@ -138,8 +138,40 @@ internal sealed class FakeNtp(Steps steps) : INtpTransport
     }
 }
 
+internal sealed class FakeTftp(Steps steps) : ITftpListener
+{
+    private readonly Channel<TftpDatagram> _incoming = Channel.CreateUnbounded<TftpDatagram>();
+    public bool Disposed { get; private set; }
+    public void Deliver(byte[] data, IPEndPoint from) => _incoming.Writer.TryWrite(new(data, from));
+    public void Break() => _incoming.Writer.TryComplete(new SocketException((int)SocketError.NetworkDown));
+    public IAsyncEnumerable<TftpDatagram> ReceiveAsync(CancellationToken c) => _incoming.Reader.ReadAllAsync(c);
+
+    public ValueTask DisposeAsync()
+    {
+        Disposed = true;
+        steps.Do("tftp-dispose");
+        return ValueTask.CompletedTask;
+    }
+}
+
 internal sealed class FakeFirewall(Steps steps) : IFirewall
 {
+    public string? TftpGuidance { get; set; }
+    public Dictionary<string, (IPAddress Server, int Prefix)> TftpScope { get; } = [];
+
+    public async Task<string?> OpenTftpServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+    {
+        lock (TftpScope) TftpScope[a.Id] = (serverAddress, prefix);
+        await steps.DoAsync("open-tftp", c, a.Id);
+        return TftpGuidance;
+    }
+
+    public async Task CloseTftpServerAsync(string adapterId, CancellationToken c)
+    {
+        Assert.False(c.IsCancellationRequested);
+        await steps.DoAsync("close-tftp", c, adapterId);
+    }
+
     public string? Guidance { get; set; }
     public string? TimeGuidance { get; set; }
     public Dictionary<string, (IPAddress Server, int Prefix)> TimeScope { get; } = [];
@@ -301,6 +333,9 @@ internal sealed class Rig : IAsyncDisposable
     public FakeStore Store { get; }
     public FakeTimeService TimeService { get; }
     public Dictionary<string, FakeNtp> Ntp { get; } = [];
+    public Dictionary<string, FakeTftp> Tftp { get; } = [];
+    private readonly List<(string Id, TftpDatagram Request)> _requests = [];
+    public IReadOnlyList<(string Id, TftpDatagram Request)> TftpRequests { get { lock (_requests) return _requests.ToArray(); } }
     /// <summary>123번이 아직 놓이지 않은 것처럼 이 횟수만큼 여는 데 실패한다.</summary>
     public int NtpBusy { get; set; }
     private readonly List<(string Id, IPAddress Address)> _served = [];
@@ -350,7 +385,16 @@ internal sealed class Rig : IAsyncDisposable
             var t = new FakeNtp(Steps);
             lock (Transports) Ntp[a.Id] = t;
             return t;
-        });
+        })
+    {
+        CreateTftpListener = (a, _) =>
+        {
+            Steps.Do("tftp");
+            var t = new FakeTftp(Steps);
+            lock (Transports) Tftp[a.Id] = t;
+            return t;
+        },
+    };
 
     public void Watch(IServerControl control)
     {
@@ -360,6 +404,7 @@ internal sealed class Rig : IAsyncDisposable
         control.Error += (id, e) => { Tag(id, e); lock (_errors) _errors.Add(e); };
         control.Activity += (id, a) => { Tag(id, a); lock (_activity) _activity.Add(a); };
         control.TimeServed += (id, a) => { lock (_served) _served.Add((id, a)); };
+        control.TftpRequested += (id, r) => { lock (_requests) _requests.Add((id, r)); };
     }
 
     public IReadOnlyList<SessionState> States { get { lock (_states) return _states.ToArray(); } }

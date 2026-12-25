@@ -87,7 +87,7 @@ public static class DhcpConfigRules
     }
 
     /// <summary>1~127자의 ASCII 출력 가능 문자.</summary>
-    private static bool IsBootFile(string name) => name.Length is > 0 and <= MaxBootFile && name.All(c => c is >= ' ' and <= '~');
+    public static bool IsBootFile(string name) => name.Length is > 0 and <= MaxBootFile && name.All(c => c is >= ' ' and <= '~');
 
     private static bool IsIpv4(IPAddress address) => address.AddressFamily == AddressFamily.InterNetwork;
 

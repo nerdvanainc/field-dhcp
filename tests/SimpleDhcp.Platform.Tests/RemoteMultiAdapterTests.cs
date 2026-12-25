@@ -66,6 +66,21 @@ public sealed class RemoteMultiAdapterTests : IAsyncLifetime
     private static SessionRequest RequestB() => Rig.Request(server: "192.168.101.1") with { AdapterId = B };
 
     [Fact]
+    public async Task TFTP_요청이_권한_쪽에서_화면까지_그대로_온다()
+    {
+        var request = RequestA();
+        Assert.True(await Control.StartAsync(request with { Config = request.Config with { Tftp = true } }));
+        var data = new SimpleDhcp.Core.Tftp.TftpRequest(false, "boot/펌웨어.bin", SimpleDhcp.Core.Tftp.TftpMode.Octet, new(1428)).ToBytes();
+        var from = new IPEndPoint(IPAddress.Parse("192.168.100.100"), 40000);
+        await _rig.Until(() => _rig.Tftp.ContainsKey(A));
+        _rig.Tftp[A].Deliver(data, from);
+        await _rig.Until(() => _rig.TftpRequests.Count == 1);
+        var got = _rig.TftpRequests[0];
+        Assert.Equal((A, from), (got.Id, got.Request.From));
+        Assert.Equal(data, got.Request.Data);
+    }
+
+    [Fact]
     public async Task 두_어댑터를_권한_요청_한_번으로_켜고_하나씩_끈다()
     {
         var first = Control.StartAsync(RequestA());

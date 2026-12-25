@@ -40,6 +40,9 @@ public static class CodeText
             case "error." + ErrorCodes.PortInUse:
                 if (second.Length == 0) second = T("app.unknown-owner");
                 break;
+            case "error." + ErrorCodes.TftpFolderInvalid:
+                if (Strings.Keys.Contains("tftp-folder." + first)) first = T("tftp-folder." + first);
+                break;
             case "error." + ErrorCodes.RestoreFileInvalid:
             case "error." + ErrorCodes.Unverified:
             case "error." + ErrorCodes.RestoreFailed:
@@ -54,6 +57,8 @@ public static class CodeText
             case "error." + ErrorCodes.TimeServiceStartFailed:
             case "error." + ErrorCodes.TimeFirewallFailed:
             case "error." + ErrorCodes.TimeServerFailed:
+            case "error." + ErrorCodes.TftpFirewallFailed:
+            case "error." + ErrorCodes.TftpServerFailed:
             case "error." + ErrorCodes.HelperLaunchFailed:
             case "error." + ErrorCodes.HelperExited:
             case "notice." + NoticeCodes.Unverified:

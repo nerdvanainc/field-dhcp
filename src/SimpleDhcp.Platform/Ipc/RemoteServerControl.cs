@@ -54,6 +54,7 @@ internal sealed class RemoteServerControl(
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed;
+    public event Action<string, TftpDatagram>? TftpRequested;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -275,6 +276,9 @@ internal sealed class RemoteServerControl(
                 break;
             case TimeServedMessage served:
                 Raise(TimeServed, IpcConvert.AdapterId(served.AdapterId), IpcConvert.Address(served.Address));
+                break;
+            case TftpRequestMessage tftp:
+                Raise(TftpRequested, IpcConvert.AdapterId(tftp.AdapterId), IpcConvert.FromMessage(tftp));
                 break;
             case NoticeMessage notice:
                 Raise(Notice, IpcConvert.OptionalAdapterId(notice.AdapterId), new SessionNotice(notice.Code, Args(notice.Args)));

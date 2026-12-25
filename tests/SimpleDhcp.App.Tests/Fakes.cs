@@ -34,6 +34,8 @@ internal sealed class FakeControl : IServerControl
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed;
     public void Serve(string id, string ip) => TimeServed?.Invoke(id, IPAddress.Parse(ip));
+    public event Action<string, TftpDatagram>? TftpRequested;
+    public void Ask(string id, IPEndPoint from, byte[] data) => TftpRequested?.Invoke(id, new TftpDatagram(data, from));
 
     public void Seen(DhcpActivityKind kind, MacAddress mac) => SeenOn(AdapterId, kind, mac);
     public void SeenOn(string id, DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(id, new DhcpActivity(kind, mac));

@@ -38,7 +38,12 @@ public static class ErrorCodes
         // 시간 서버. DHCP는 계속 동작한다
         TimeServiceStopFailed = "time-service-stop-failed", TimeServiceStartFailed = "time-service-start-failed",
         TimePortInUse = "time-port-in-use", TimeFirewallFailed = "time-firewall-failed",
-        TimeServerFailed = "time-server-failed";
+        TimeServerFailed = "time-server-failed",
+        // TFTP 서버. DHCP는 계속 동작한다
+        TftpPortInUse = "tftp-port-in-use", TftpFirewallFailed = "tftp-firewall-failed",
+        TftpServerFailed = "tftp-server-failed",
+        // 화면 쪽이 낸다. 폴더를 쓸 수 없어 TFTP를 켜지 않았다
+        TftpFolderInvalid = "tftp-folder";
 }
 
 public static class NoticeCodes
@@ -72,6 +77,8 @@ public interface IServerControl : IAsyncDisposable
     event Action<string, DhcpActivity>? Activity;
     /// <summary>장비(IP)가 시각을 받아 갔다. 장비마다 빈도를 제한해서 낸다.</summary>
     event Action<string, IPAddress>? TimeServed;
+    /// <summary>TFTP의 첫 요청(RRQ, WRQ). 파일은 받는 쪽이 일반 권한으로 다룬다. 횟수를 제한해서 낸다.</summary>
+    event Action<string, TftpDatagram>? TftpRequested;
     event Action<string?, SessionNotice>? Notice;
     event Action<string?, SessionError>? Error;
 

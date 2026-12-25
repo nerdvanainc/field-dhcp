@@ -35,6 +35,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed;
+    public event Action<string, TftpDatagram>? TftpRequested;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -401,6 +402,8 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     internal void Raise(string adapterId, DhcpActivity activity) => Invoke(() => Activity?.Invoke(adapterId, activity));
 
     internal void Raise(string adapterId, IPAddress device) => Invoke(() => TimeServed?.Invoke(adapterId, device));
+
+    internal void Raise(string adapterId, TftpDatagram request) => Invoke(() => TftpRequested?.Invoke(adapterId, request));
 
     internal void Raise(string? adapterId, SessionNotice notice) => Invoke(() => Notice?.Invoke(adapterId, notice));
 

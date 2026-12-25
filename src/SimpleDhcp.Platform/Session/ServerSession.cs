@@ -15,7 +15,11 @@ public sealed record SessionDependencies(
     Func<AdapterInfo, IPAddress, IDhcpTransport> CreateTransport,
     Func<AdapterInfo, IPAddress, IArpProbe> CreateArpProbe,
     TimeProvider Time, ITimeService TimeService,
-    Func<AdapterInfo, IPAddress, INtpTransport> CreateTimeTransport);
+    Func<AdapterInfo, IPAddress, INtpTransport> CreateTimeTransport)
+{
+    /// <summary>69번 수신을 여는 방법. 없으면 TFTP를 켤 수 없다.</summary>
+    public Func<AdapterInfo, IPAddress, ITftpListener>? CreateTftpListener { get; init; }
+}
 
 /// <summary>
 /// 어댑터 하나의 서버. 한 번 시작해서 끝나면 버린다.
@@ -24,7 +28,7 @@ public sealed record SessionDependencies(
 /// 되돌리기는 취소하지 않으며, 한 단계가 실패해도 나머지를 계속한다.
 /// 여러 어댑터에 걸친 일(잠금, 남은 복원, 시작 차례, 대역 겹침)은 <see cref="ServerManager"/>가 맡는다.
 /// </summary>
-internal sealed class ServerSession
+internal sealed partial class ServerSession
 {
     private const int ServerPort = 67, TimePort = 123;
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(2);
@@ -48,7 +52,7 @@ internal sealed class ServerSession
     }
 
     /// <summary>시작부터 되돌리기가 끝날 때까지의 상태.</summary>
-    private sealed class Run(SessionRequest request, CancellationTokenSource start, TimeProvider time)
+    private sealed partial class Run(SessionRequest request, CancellationTokenSource start, TimeProvider time)
     {
         public ActivityThrottle Throttle { get; } = new(time);
         public SessionRequest Request { get; } = request;
@@ -128,6 +132,7 @@ internal sealed class ServerSession
             SetState(SessionState.Running);
             StartPump(run);
             StartTimePump(run);
+            StartTftpPump(run);
             deps.Adapters.Changed += OnAdaptersChanged;
             run.Supervisor = Task.Run(() => SuperviseAsync(run));
             return true;
@@ -239,13 +244,17 @@ internal sealed class ServerSession
 
         lock (_gate)
             // 옵션 42는 123번을 실제로 연 뒤에 켠다
-            run.Engine = new DhcpEngine(run.Request.Config with { Reservations = run.Reservations, TimeServer = false },
+            // 부팅 정보는 69번을 실제로 연 뒤에 켠다
+            run.Engine = new DhcpEngine(
+                run.Request.Config with { Reservations = run.Reservations, TimeServer = false, BootFile = null },
                 run.Request.KnownLeases,
                 (address, c) => run.Probe?.ProbeAsync(address, c) ?? Task.FromResult<MacAddress?>(null), deps.Time);
 
         // Linux의 방화벽 안내는 하나로 모아 낸다
         if (run.Request.Config.TimeServer && await StartTimeServerAsync(run, adapter, token).ConfigureAwait(false) is { } time)
             guidance = guidance is null ? time : $"{guidance}\n{time}";
+        if (run.Request.Config.Tftp && await StartTftpServerAsync(run, adapter, token).ConfigureAwait(false) is { } tftp)
+            guidance = guidance is null ? tftp : $"{guidance}\n{tftp}";
         if (guidance is not null) Tell(NoticeCodes.FirewallManual, guidance);
     }
 
@@ -619,6 +628,7 @@ internal sealed class ServerSession
             }
             run.LinkDown = true;
             run.TimeStale = true;
+            run.TftpStale = true;
             return;
         }
         if (run.LinkDown) Tell(NoticeCodes.LinkUp, adapter.Name);
@@ -627,7 +637,7 @@ internal sealed class ServerSession
         var server = run.Request.Config.ServerAddress;
         if (adapter.HasAddress(server))
         {
-            if (run.AddressLost) run.TimeStale = true;
+            if (run.AddressLost) run.TimeStale = run.TftpStale = true;
             run.AddressLost = false;
         }
         else if (!run.Owned)
@@ -642,12 +652,12 @@ internal sealed class ServerSession
                 await deps.Addresses.ApplyAsync(adapter, server, run.Request.Config.PrefixLength, token).ConfigureAwait(false);
                 Tell(NoticeCodes.AddressReapplied, server.ToString());
                 run.AddressLost = false;
-                run.TimeStale = true;
+                run.TimeStale = run.TftpStale = true;
             }
             catch (AddressAlreadyPresentException)
             {
                 run.AddressLost = false; // 앞서 우리가 넣은 것이 남아 있다
-                run.TimeStale = true;
+                run.TimeStale = run.TftpStale = true;
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
@@ -658,6 +668,7 @@ internal sealed class ServerSession
         }
 
         await ReconcileTimeAsync(run, adapter, token).ConfigureAwait(false);
+        await ReconcileTftpAsync(run, adapter, token).ConfigureAwait(false);
 
         if (adapter.Index == run.Index && run.Transport is not null) return;
         await CloseTransportAsync(run).ConfigureAwait(false);
@@ -711,7 +722,9 @@ internal sealed class ServerSession
         if (run.Supervisor is not null) await run.Supervisor.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await CloseTransportAsync(run).ConfigureAwait(false);
         await CloseTimeTransportAsync(run).ConfigureAwait(false);
+        await CloseTftpListenerAsync(run).ConfigureAwait(false);
 
+        if (run.TftpFirewallOpened) faulted |= !await CloseTftpFirewallAsync().ConfigureAwait(false);
         if (run.TimeFirewallOpened) faulted |= !await CloseTimeFirewallAsync().ConfigureAwait(false);
         if (run.FirewallOpened) faulted |= !await CloseFirewallAsync().ConfigureAwait(false);
         if (run.Saved is { } saved) faulted |= !await UndoAsync(saved).ConfigureAwait(false);

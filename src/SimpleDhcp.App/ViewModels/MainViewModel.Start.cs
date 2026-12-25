@@ -130,8 +130,12 @@ public sealed partial class MainViewModel
         SaveRow(row, config);
         _configs[id] = config;
         var request = new SessionRequest(id, config, KnownLeases());
+        var tftp = (_data.Settings.TftpFolder, _data.Settings.TftpAllowWrite);
+        var folderProblem = _data.Settings.Tftp && !config.Tftp ? TftpFolderProblem() : null;
         while (true)
         {
+            // 69번이 열리면 곧바로 요청이 올 수 있어 시작하기 전에 준비한다
+            if (config.Tftp) Tftp.Prepare(id, config.ServerAddress, tftp.TftpFolder, tftp.TftpAllowWrite, request.KnownLeases);
             var (ok, errors) = await AttemptAsync(request);
             if (_disposed) return;
             if (ok && _stopRequested)
@@ -151,6 +155,8 @@ public sealed partial class MainViewModel
                 foreach (var (from, error) in errors)
                     if (!(_stopRequested && error.Code is ErrorCodes.ConnectedNetwork or ErrorCodes.Unverified))
                         ShowError(from, error, alert: false);
+                if (ok && folderProblem is not null)
+                    ShowError(id, new SessionError(ErrorCodes.TftpFolderInvalid, [folderProblem]), alert: false);
                 return;
             }
             var confirmed = await AskAsync(row, ask);
@@ -262,8 +268,11 @@ public sealed partial class MainViewModel
             LeaseTime = TimeSpan.FromMinutes(settings.LeaseMinutes),
             SendGateway = settings.SendGateway,
             TimeServer = settings.TimeServer,
+            Tftp = settings.Tftp && TftpFolderProblem() is null,
             DnsServers = settings.Dns.Select(ParseAddress).OfType<IPAddress>().Take(8).ToList(),
         };
+        // 부팅 파일은 TFTP로 내주므로 TFTP를 켤 때만 알린다
+        if (config.Tftp && settings.BootFile.Length > 0) config = config with { BootFile = settings.BootFile };
         if (DhcpConfigRules.Validate(config) is not null) return config;
         var saved = SavedSettings(id);
         if (saved.PoolFirst.Length > 0 || saved.PoolLast.Length > 0)

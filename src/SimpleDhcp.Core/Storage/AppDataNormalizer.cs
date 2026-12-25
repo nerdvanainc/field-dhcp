@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using SimpleDhcp.Core.Dhcp;
 using SimpleDhcp.Core.Services;
 using SimpleDhcp.Core.Text;
 
@@ -59,6 +60,8 @@ internal static class AppDataNormalizer
         s.SshUser = s.SshUser is { } user && SshUser.IsValid(user) ? user : "";
         s.TerminalProgram = CommandText(s.TerminalProgram, 1024);
         s.TerminalArguments = CommandText(s.TerminalArguments, 2048);
+        s.TftpFolder = s.TftpFolder is { Length: <= 1024 } folder && !folder.Any(char.IsControl) ? folder : "";
+        s.BootFile = s.BootFile is { } boot && DhcpConfigRules.IsBootFile(boot) ? boot : "";
         s.ServerAddress = Address(s.ServerAddress) ?? "";
         s.PoolFirst = Address(s.PoolFirst) ?? "";
         s.PoolLast = Address(s.PoolLast) ?? "";
