@@ -61,6 +61,8 @@
                             <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding GrantedText}" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis"/>
                         </Grid>
+                        <TextBlock x:Name="TimeServedText" Classes="muted small" Text="{Binding TimeText}" IsVisible="{Binding HasTimeText}"
+                                   TextTrimming="CharacterEllipsis"/>
                         <ItemsControl ItemsSource="{Binding Services}" IsVisible="{Binding HasServices}" Margin="0,3,0,-4">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>

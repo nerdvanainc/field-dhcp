@@ -16,7 +16,8 @@ namespace SimpleDhcp.App.ViewModels;
 
 public sealed record MainDependencies(
     IServerControl Control, IAdapterProvider Adapters, IRestoreStore Restore, IPortScan Scanner,
-    VendorDatabase Vendors, TimeProvider Time, Action<Action> Post, INoticeSound? Sound = null, ITerminal? Terminal = null);
+    VendorDatabase Vendors, TimeProvider Time, Action<Action> Post, INoticeSound? Sound = null, ITerminal? Terminal = null,
+    bool? PausesTimeService = null);
 
 public sealed record ConfirmRequest(string Title, string Message, string Risk, string Continue, string Cancel);
 
@@ -42,6 +43,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, SessionState> _states = new();
     private readonly HashSet<string> _linkDown = [];
     private bool _restoring, _restorePending, _disposed;
+    /// <summary>Windows 시간 서비스만 되돌리지 못한 상태. 다시 시작했다는 알림이 오면 풀린다.</summary>
+    private bool _timeRestorePending;
     private DateTimeOffset _lastSound = DateTimeOffset.MinValue;
 
     public MainViewModel(AppData data, MainDependencies deps, CultureInfo ui)
@@ -57,6 +60,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         deps.Control.StateChanged += OnStateChanged;
         deps.Control.LeaseChanged += OnLeaseChanged;
         deps.Control.Activity += OnActivity;
+        deps.Control.TimeServed += OnTimeServed;
         deps.Control.Notice += OnNotice;
         deps.Control.Error += OnError;
         deps.Adapters.Changed += OnAdaptersChanged;
@@ -86,7 +90,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool CanEditNetwork => !IsActive && !_restoring;
     public bool CanStart => CanEditNetwork && CheckedRows.Any();
     public bool CanStop => IsActive && State != SessionState.Stopping;
-    public bool CanRestore => (_restorePending || State == SessionState.Faulted) && CanEditNetwork;
+    public bool CanRestore => (_restorePending || _timeRestorePending || State == SessionState.Faulted) && CanEditNetwork;
+    /// <summary>시간 서버를 쓰는 동안 시간 서비스를 멈추는 OS(Windows)다.</summary>
+    internal bool PausesTimeService => _deps.PausesTimeService ?? OperatingSystem.IsWindows();
     public bool AddressLocked => StaticAddress(SelectedAdapter?.Info) is not null;
     public bool CanEditAddress => CanEditNetwork && !AddressLocked;
 
@@ -189,6 +195,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (changed != SessionState.Running)
         {
             StopScans(adapterId, stopped);
+            // 시간 서버만의 문제는 멈춘 줄을 실패로 보이게 하지 않는다. 이유는 위의 목록에 남는다
+            if (wasRunning) Row(adapterId)?.Errors.RemoveAll(e => TimeServerErrors.Contains(e.Code));
             _linkDown.Remove(adapterId);
             Remove(NoticeCodes.LinkDown, adapterId);
             StopAdvice(adapterId);
@@ -208,9 +216,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!_deps.Restore.Exists) return;
         var detail = "";
+        var time = false;
+        var addresses = true;
         try
         {
-            detail = string.Join(", ", _deps.Restore.Load().Select(s => s.AdapterName));
+            var entries = _deps.Restore.Load();
+            detail = string.Join(", ", entries.Select(s => s.AdapterName));
+            time = _deps.Restore.TimeServiceStopped;
+            addresses = entries.Count > 0 || !time;
         }
         catch (InvalidDataException e)
         {
@@ -222,10 +235,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // 읽을 권한이 없어도 권한 작업 쪽은 되돌릴 수 있다
             Trace.TraceWarning("Cannot read the restore file: {0}", e.Message);
         }
-        _restorePending = true;
+        _restorePending = addresses;
+        _timeRestorePending = time;
         RaiseState();
-        if (Confirm is not null && await Confirm(new ConfirmRequest(L.RestoreTitle, L.Format("restore_offer", detail),
-                L.RestoreOfferRisk, L.Restore, L.Cancel)))
+        var offer = !time ? "restore_offer" : addresses ? "restore_offer_both" : "restore_offer_time";
+        if (Confirm is not null && await Confirm(new ConfirmRequest(L.RestoreTitle, L.Format(offer, detail).TrimEnd(),
+                L.Get(offer + "_risk"), L.Restore, L.Cancel)))
             await RestoreAsync();
     }
 
@@ -238,7 +253,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RaiseState();
         try
         {
-            if (await Task.Run(() => _deps.Control.RestoreAsync())) _restorePending = false;
+            if (await Task.Run(() => _deps.Control.RestoreAsync())) _restorePending = _timeRestorePending = false;
         }
         catch (Exception e)
         {
@@ -260,7 +275,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         lock (_errorGate)
         {
             // 시작 중의 오류는 모았다가 확인 창을 띄울지 정한 뒤 보인다
-            if (_collect is not null && _startingId is { } starting && (adapterId is null || adapterId == starting)
+            // 시간 서비스를 되돌리지 못한 것은 모으지 않는다. 다시 시작했다는 알림과 순서가 바뀌면 안 되고,
+            // 확인 창에서 시작을 그만두어도 남아야 한다
+            if (error.Code != ErrorCodes.TimeServiceStartFailed && _collect is not null && _startingId is { } starting && (adapterId is null || adapterId == starting)
                 && _deps.Control.GetState(starting) != SessionState.Running)
             {
                 _collect.Add((adapterId, error));
@@ -274,12 +291,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         if (error.Code == ErrorCodes.RestoreFailed) _restorePending = true;
+        var startFailed = error.Code == ErrorCodes.TimeServiceStartFailed;
+        if (startFailed)
+        {
+            _timeRestorePending = true;
+            // 멈췄다는 안내의 "중지하면 다시 시작합니다"는 더는 맞지 않는다
+            Remove(NoticeCodes.TimeServiceStopped);
+        }
         var message = new MessageViewModel(MessageKind.Error, error.Code, error.Args, L, adapterId);
         if (Row(adapterId) is { Checked: true } row) Fail(row, message);
         else Add(message);
         // 사용자가 누르지 않았는데 멈추는 경우는 창을 보고 있지 않을 수 있다
-        if (alert && IsRunning && !_stopRequested
-            && error.Code is not (ErrorCodes.ConfigInvalid or ErrorCodes.TooManyReservations))
+        // 시간 서비스를 되돌리지 못한 것은 중지하는 중에 생기므로 언제나 알린다
+        if (alert && (startFailed || (IsRunning && !_stopRequested
+            && error.Code is not (ErrorCodes.ConfigInvalid or ErrorCodes.TooManyReservations))))
         {
             var detail = adapterId is not null && ShowNames ? Join(NameOf(adapterId), message.Detail) : message.Detail;
             Notify(new DeviceAlert(L.AlertError, message.Text, detail, null, true));
@@ -314,7 +339,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             case NoticeCodes.RestorePending:
                 _restorePending = true;
                 break;
-            case NoticeCodes.Restored or NoticeCodes.RestoredLeftover or NoticeCodes.NothingToRestore:
+            case NoticeCodes.TimeServiceRestarted:
+                _timeRestorePending = false;
+                Remove(NoticeCodes.TimeServiceStopped);
+                Remove(ErrorCodes.TimeServiceStartFailed);
+                break;
+            case NoticeCodes.NothingToRestore:
+                _restorePending = _timeRestorePending = false;
+                Remove(ErrorCodes.RestoreFailed, adapterId);
+                break;
+            case NoticeCodes.Restored or NoticeCodes.RestoredLeftover:
                 _restorePending = false;
                 Remove(ErrorCodes.RestoreFailed, adapterId);
                 break;
@@ -326,13 +360,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private MessageViewModel AppMessage(string? adapterId, string code, params string[] args)
         => new(MessageKind.App, code, args, L, adapterId);
 
+    /// <summary>PC의 시간 서비스에 관한 것. 다른 알림에 밀려나지 않게 위에 둔다.</summary>
+    private static bool IsTimeService(MessageViewModel message) => message.Code is NoticeCodes.TimeServiceStopped
+        or NoticeCodes.TimeServiceRestarted or ErrorCodes.TimeServiceStartFailed;
+
+    private static readonly string[] TimeServerErrors =
+    [
+        ErrorCodes.TimeServiceStopFailed, ErrorCodes.TimePortInUse, ErrorCodes.TimeFirewallFailed, ErrorCodes.TimeServerFailed,
+    ];
+
     /// <summary>같은 어댑터의 같은 알림은 새것 하나만 둔다.</summary>
     private void Add(MessageViewModel message)
     {
         Remove(message.Code, message.AdapterId);
-        Messages.Add(message);
+        // 시간 서비스의 것은 맨 위에 생긴 순서대로 두어 스크롤하지 않아도 보이게 한다
+        var pinned = Messages.TakeWhile(IsTimeService).Count();
+        if (IsTimeService(message)) Messages.Insert(pinned++, message);
+        else Messages.Add(message);
         var limit = Math.Max(4, 2 * CheckedRows.Count());
-        while (Messages.Count > limit) Messages.RemoveAt(0);
+        while (Messages.Count > limit && Messages.Count > pinned) Messages.RemoveAt(pinned);
     }
 
     /// <summary>어댑터의 실패 이유. 줄에도 보이고 목록에도 남는다.</summary>
@@ -393,6 +439,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _deps.Control.StateChanged -= OnStateChanged;
         _deps.Control.LeaseChanged -= OnLeaseChanged;
         _deps.Control.Activity -= OnActivity;
+        _deps.Control.TimeServed -= OnTimeServed;
         _deps.Control.Notice -= OnNotice;
         _deps.Control.Error -= OnError;
         _deps.Adapters.Changed -= OnAdaptersChanged;

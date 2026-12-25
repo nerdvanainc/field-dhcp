@@ -103,6 +103,8 @@ public sealed class UiText(string language)
     public string SetReservations => Get("set_reservations");
     public string SetAdd => Get("set_add");
     public string SetRemove => Get("set_remove");
+    public string SetTimeServer => Get("set_time_server");
+    public string SetTimeServerNote => Get("set_time_server_note");
     public string SetSound => Get("set_sound");
     public string SetListen => Get("set_listen");
     public string SetLanguage => Get("set_language");

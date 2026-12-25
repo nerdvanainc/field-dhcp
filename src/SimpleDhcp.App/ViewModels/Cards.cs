@@ -67,6 +67,23 @@ public sealed class DeviceCardViewModel(MacAddress mac, UiText l) : CardViewMode
     public bool HasAdapterName => AdapterName.Length > 0;
     public string GrantedText => L.Format("granted", GrantedAt.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
         + (IsOffline ? " · " + L.Offline : "");
+    /// <summary>시간 서버에서 마지막으로 시각을 받아 간 때. 저장하지 않는다.</summary>
+    public string TimeText { get; private set; } = "";
+    public bool HasTimeText => TimeText.Length > 0;
+    private DateTimeOffset? _timeServedAt;
+    /// <summary>보이는 문구가 달라질 때만 알린다. 요청이 잦아도 1초에 한 번보다 자주 바뀌지 않는다.</summary>
+    internal void TimeServed(DateTimeOffset at)
+    {
+        _timeServedAt = at;
+        var text = FormatTime();
+        if (text == TimeText) return;
+        TimeText = text;
+        Raise(nameof(TimeText));
+        Raise(nameof(HasTimeText));
+    }
+    private string FormatTime() => _timeServedAt is { } at
+        ? L.Format("time_served", at.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
+        : "";
     public string ReserveMenuText => IsReserved ? L.MenuUnreserve : L.MenuReserve;
 
     private string _alias = "", _editText = "", _copied = "";
@@ -143,6 +160,7 @@ public sealed class DeviceCardViewModel(MacAddress mac, UiText l) : CardViewMode
     internal void ApplyLanguage(UiText text)
     {
         L = text;
+        TimeText = FormatTime();
         Services.Clear();
         SyncServices();
     }

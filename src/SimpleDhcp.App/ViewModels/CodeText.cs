@@ -50,6 +50,10 @@ public static class CodeText
             case "error." + ErrorCodes.FirewallCloseFailed:
             case "error." + ErrorCodes.TransportFailed:
             case "error." + ErrorCodes.StartFailed:
+            case "error." + ErrorCodes.TimeServiceStopFailed:
+            case "error." + ErrorCodes.TimeServiceStartFailed:
+            case "error." + ErrorCodes.TimeFirewallFailed:
+            case "error." + ErrorCodes.TimeServerFailed:
             case "error." + ErrorCodes.HelperLaunchFailed:
             case "error." + ErrorCodes.HelperExited:
             case "notice." + NoticeCodes.Unverified:
@@ -61,6 +65,6 @@ public static class CodeText
                 detail = first.Length > 0 ? first : null;
                 break;
         }
-        return (string.Format(CultureInfo.InvariantCulture, T(key), first, second) + suffix, detail);
+        return (string.Format(CultureInfo.InvariantCulture, T(key), first, second).TrimEnd() + suffix, detail);
     }
 }

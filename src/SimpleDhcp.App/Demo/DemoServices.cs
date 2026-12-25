@@ -60,6 +60,10 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
 
     /// <summary>다른 DHCP 서버가 있는 것처럼 시작에 실패할 어댑터. 화면 캡처에 쓴다.</summary>
     public HashSet<string> Failing { get; } = [];
+    /// <summary>시간 서비스를 다시 시작하지 못하는 것처럼 알린다. 화면 캡처에 쓴다.</summary>
+    public bool FailTimeRestart { get; set; }
+    /// <summary>시간 서버를 켠 어댑터. 있는 동안 시간 서비스를 멈춘 것처럼 알린다. _running 잠금</summary>
+    private readonly HashSet<string> _time = [];
 
     public IReadOnlyDictionary<string, SessionState> States
     {
@@ -72,8 +76,8 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
     public event Action<string, SessionState>? StateChanged;
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
-    public event Action<string, IPAddress>? TimeServed { add { } remove { } }
-    public event Action<string?, SessionNotice>? Notice { add { } remove { } }
+    public event Action<string, IPAddress>? TimeServed;
+    public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
     private void Set(string id, SessionState state, CancellationTokenSource run)
@@ -98,17 +102,23 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
             }
             Set(id, SessionState.Starting, run);
             await Task.Delay(step, time, run.Token);
+            if (request.Config.TimeServer)
+            {
+                bool first;
+                lock (_running) first = _time.Add(id) && _time.Count == 1;
+                if (first) Notice?.Invoke(null, new SessionNotice(NoticeCodes.TimeServiceStopped, []));
+            }
             Set(id, SessionState.Running, run);
         }
         catch (OperationCanceledException)
         {
             return false;
         }
-        _ = GrantAsync(id, run.Token);
+        _ = GrantAsync(id, request.Config.TimeServer, run.Token);
         return true;
     }
 
-    private async Task GrantAsync(string id, CancellationToken cancel)
+    private async Task GrantAsync(string id, bool timeServer, CancellationToken cancel)
     {
         try
         {
@@ -128,6 +138,7 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
                 var lease = new Lease(mac, IPAddress.Parse(device.Address), device.Host.Length > 0 ? device.Host : null,
                     now, now.AddHours(1));
                 LeaseChanged?.Invoke(id, new LeaseEvent(LeaseEventKind.Granted, lease, null));
+                if (timeServer) TimeServed?.Invoke(id, lease.Address);
             }
         }
         catch (OperationCanceledException) { }
@@ -146,6 +157,12 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
             run.Cancel();
             StateChanged?.Invoke(id, SessionState.Stopped);
         }
+        var restart = false;
+        lock (_running)
+            foreach (var (id, _) in targets) restart |= _time.Remove(id) && _time.Count == 0;
+        if (!restart) return Task.CompletedTask;
+        if (FailTimeRestart) Error?.Invoke(null, new SessionError(ErrorCodes.TimeServiceStartFailed, ["Access is denied."]));
+        else Notice?.Invoke(null, new SessionNotice(NoticeCodes.TimeServiceRestarted, []));
         return Task.CompletedTask;
     }
 

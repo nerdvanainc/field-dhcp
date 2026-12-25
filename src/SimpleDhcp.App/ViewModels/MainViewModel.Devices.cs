@@ -177,6 +177,15 @@ public sealed partial class MainViewModel
         Raise(nameof(IsEmpty));
     });
 
+    private void OnTimeServed(string adapterId, IPAddress address) => _deps.Post(() =>
+    {
+        if (_disposed) return;
+        // 모르는 장비(고정 IP 등)는 무시한다. 같은 주소의 옛 기록이 있으면 가장 최근에 받은 장비다
+        var card = Devices.Where(c => address.Equals(c.Address) && (c.AdapterId ?? ScanOwner(c)) == adapterId)
+            .MaxBy(c => c.GrantedAt);
+        card?.TimeServed(_deps.Time.GetUtcNow());
+    });
+
     private void Granted(DeviceCardViewModel? card, Lease lease, string adapterId)
     {
         var changed = card?.Address is { } old && !old.Equals(lease.Address);

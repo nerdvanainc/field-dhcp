@@ -40,6 +40,8 @@ public sealed class AppSettings
     public List<string> StaticSubnets { get; set; } = DefaultStaticSubnets();
     /// <summary>알림 창이 뜰 때 소리를 낸다.</summary>
     public bool NotifySound { get; set; } = true;
+    /// <summary>DHCP 서버가 동작하는 동안 시간 서버(NTP)도 켠다.</summary>
+    public bool TimeServer { get; set; }
     /// <summary>SSH로 접속할 때의 사용자 이름. 비어 있으면 지정하지 않는다. 비밀번호는 저장하지 않는다.</summary>
     public string SshUser { get; set; } = "";
     /// <summary>SSH와 TELNET을 열 프로그램. 비어 있으면 자동 선택이다.</summary>

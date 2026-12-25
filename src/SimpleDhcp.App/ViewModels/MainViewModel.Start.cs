@@ -31,7 +31,9 @@ public sealed partial class MainViewModel
     {
         if (!CanStart) return;
         var rows = CheckedRows.ToList();
-        Messages.Clear();
+        // 시간 서비스를 되돌리지 못했다는 안내는 다시 시작했다는 알림이 올 때까지 남긴다
+        foreach (var message in Messages.Where(m => m.Code != ErrorCodes.TimeServiceStartFailed).ToList())
+            Messages.Remove(message);
         foreach (var row in Adapters) row.Errors.Clear();
 
         // 입력에 문제가 있으면 아무것도 시작하지 않는다
@@ -143,6 +145,9 @@ public sealed partial class MainViewModel
                 || (e.Error.Code == ErrorCodes.Unverified && !request.AllowUnverified)).Error;
             if (ask is null)
             {
+                // 동작 상태 알림이 먼저 반영되어야 그때 줄의 오류를 지워도 여기서 보이는 이유가 남는다
+                await DeliverAsync();
+                if (_disposed) return;
                 foreach (var (from, error) in errors)
                     if (!(_stopRequested && error.Code is ErrorCodes.ConnectedNetwork or ErrorCodes.Unverified))
                         ShowError(from, error, alert: false);
@@ -256,6 +261,7 @@ public sealed partial class MainViewModel
         {
             LeaseTime = TimeSpan.FromMinutes(settings.LeaseMinutes),
             SendGateway = settings.SendGateway,
+            TimeServer = settings.TimeServer,
             DnsServers = settings.Dns.Select(ParseAddress).OfType<IPAddress>().Take(8).ToList(),
         };
         if (DhcpConfigRules.Validate(config) is not null) return config;

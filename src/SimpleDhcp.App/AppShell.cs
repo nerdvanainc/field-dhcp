@@ -286,6 +286,8 @@ internal sealed class AppShell
 
     internal void FailDemoAdapter(string id) => ((DemoControl)_control).Failing.Add(id);
 
+    internal void FailDemoTimeRestart() => ((DemoControl)_control).FailTimeRestart = true;
+
     internal void ShowNoticeSample(DeviceAlert alert) => ShowAlert(alert);
     internal NoticeWindow? Notices => _notices;
 

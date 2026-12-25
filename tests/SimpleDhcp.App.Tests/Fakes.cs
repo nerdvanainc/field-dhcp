@@ -32,7 +32,8 @@ internal sealed class FakeControl : IServerControl
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
     public event Action<string, DhcpActivity>? Activity;
-    public event Action<string, IPAddress>? TimeServed { add { } remove { } }
+    public event Action<string, IPAddress>? TimeServed;
+    public void Serve(string id, string ip) => TimeServed?.Invoke(id, IPAddress.Parse(ip));
 
     public void Seen(DhcpActivityKind kind, MacAddress mac) => SeenOn(AdapterId, kind, mac);
     public void SeenOn(string id, DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(id, new DhcpActivity(kind, mac));
@@ -138,11 +139,13 @@ internal sealed class FakeRestore : IRestoreStore
     public IReadOnlyList<SavedAddress> Load()
     {
         if (LoadError is not null) throw LoadError;
-        return Exists ? [new SavedAddress("eth", "Ethernet", AddressMethod.WindowsTemporary, [], null)] : [];
+        return Exists && HasEntry ? [new SavedAddress("eth", "Ethernet", AddressMethod.WindowsTemporary, [], null)] : [];
     }
     public void Save(SavedAddress saved) { }
     public void Delete(string adapterId) => Deletes++;
-    public bool TimeServiceStopped => false;
+    /// <summary>파일에 어댑터 항목이 있다.</summary>
+    public bool HasEntry = true;
+    public bool TimeServiceStopped { get; set; }
     public void SetTimeServiceStopped(bool stopped) { }
     public IDisposable? TryLock() => null;
 }
@@ -203,6 +206,7 @@ internal sealed class Harness
     public readonly FakeRestore Restore = new();
     public readonly FakeScan Scan = new();
     public readonly FakeSound Sound = new();
+    public bool PausesTimeService = true;
     public readonly AppData Data;
     public readonly MainViewModel Vm;
     public readonly List<DeviceAlert> Alerts = [];
@@ -219,7 +223,7 @@ internal sealed class Harness
         Data.Settings.Language = language;
         before?.Invoke(this);
         Vm = new MainViewModel(Data, new MainDependencies(Control, Adapters, Restore, Scan, VendorDatabase.LoadEmbedded(),
-            Time, post ?? (a => a()), Sound, terminal), CultureInfo.InvariantCulture);
+            Time, post ?? (a => a()), Sound, terminal, PausesTimeService), CultureInfo.InvariantCulture);
         Vm.Alert += Alerts.Add;
         Vm.DataChanged += () => Dirty++;
         Vm.Confirm = request =>

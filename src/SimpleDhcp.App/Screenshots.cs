@@ -98,6 +98,7 @@ internal static class Screenshots
             ping.Close();
 
             await MultiAsync(shell, usb, File);
+            await TimeServerAsync(shell, usb, File);
 
             shell.Window.ShowExiting();
             await Settle();
@@ -153,6 +154,62 @@ internal static class Screenshots
         Save(shell.Window, file("main-multi-narrow"));
         shell.Window.Width = 640;
         await Stop();
+    }
+
+    /// <summary>시간 서버: 설정, 멈춤 알림과 시각을 받아 간 카드, 다시 시작, 실패, 복원 제안.</summary>
+    private static async Task TimeServerAsync(AppShell shell, AdapterItem usb, Func<string, string> file)
+    {
+        var vm = shell.Model;
+        void Clear()
+        {
+            foreach (var message in vm.Messages.ToList()) vm.Dismiss(message);
+        }
+        async Task Stop()
+        {
+            await vm.StopAsync();
+            await Settle();
+        }
+
+        usb.IsChecked = false;
+        Clear();
+        vm.Data.Settings.TimeServer = true;
+        var settings = new SettingsWindow(new SettingsViewModel(vm)) { Width = 420, Height = 1420 };
+        settings.Show();
+        await Settle();
+        Save(settings, file("settings-time"));
+        settings.Close();
+
+        await vm.StartAsync();
+        await Task.Delay(3500);
+        await Settle();
+        if (!vm.Cards.OfType<DeviceCardViewModel>().Any(c => c.HasTimeText))
+            throw new InvalidOperationException("No device got the time");
+        Save(shell.Window, file("main-time"));
+        shell.Window.Width = 520;
+        await Settle();
+        Save(shell.Window, file("main-time-narrow"));
+        await Stop();
+        Save(shell.Window, file("main-time-restarted"));
+
+        shell.FailDemoTimeRestart();
+        Clear();
+        await vm.StartAsync();
+        await Settle();
+        await Stop();
+        if (!vm.CanRestore) throw new InvalidOperationException("Restore is not offered");
+        Save(shell.Window, file("main-time-failed"));
+        shell.Window.Width = 640;
+
+        foreach (var (name, offer, detail) in new[]
+                 { ("confirm-restore-time", "restore_offer_time", ""), ("confirm-restore-both", "restore_offer_both", "Ethernet") })
+        {
+            var dialog = ThemedDialog.ForConfirm(new ConfirmRequest(vm.L.RestoreTitle, vm.L.Format(offer, detail).TrimEnd(),
+                vm.L.Get(offer + "_risk"), vm.L.Restore, vm.L.Cancel));
+            dialog.Show();
+            await Settle();
+            Save(dialog, file(name));
+            dialog.Close();
+        }
     }
 
     // 묶음 갱신과 배치, 첫 그리기가 끝날 시간을 준다

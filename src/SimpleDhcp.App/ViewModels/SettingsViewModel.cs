@@ -50,6 +50,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         LeaseMinutes = s.LeaseMinutes.ToString(CultureInfo.InvariantCulture);
         SendGateway = s.SendGateway;
+        TimeServer = s.TimeServer;
         Dns = string.Join(", ", s.Dns);
         Ports = s.Ports;
         Concurrency = s.ScanConcurrency.ToString(CultureInfo.InvariantCulture);
@@ -72,6 +73,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string LeaseMinutes { get; set; }
     public bool SendGateway { get; set; }
     public string Dns { get; set; }
+    public bool TimeServer { get; set; }
+    public bool ShowTimeServiceNote => _main.PausesTimeService;
     public string Ports { get; set; }
     public string PortsHint => string.Join(",", KnownPorts.Default);
     public string Concurrency { get; set; }
@@ -142,6 +145,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (Pools.FirstOrDefault() is { } primary) (s.PoolFirst, s.PoolLast) = (primary.First.Trim(), primary.Last.Trim());
         s.LeaseMinutes = lease;
         s.SendGateway = SendGateway;
+        s.TimeServer = TimeServer;
         s.Dns = dns.Distinct().ToList();
         s.Ports = ports;
         s.ScanConcurrency = concurrency;

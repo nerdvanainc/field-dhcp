@@ -40,6 +40,12 @@
                 <TextBox x:Name="DnsBox" Text="{Binding Dns, Mode=TwoWay}"/>
                 <TextBlock Classes="error small" Text="{Binding DnsError}" IsVisible="{Binding DnsError.Length}"/>
 
+                <CheckBox x:Name="TimeServerBox" IsChecked="{Binding TimeServer, Mode=TwoWay}" Margin="0,8,0,0">
+                    <TextBlock Text="{Binding L.SetTimeServer}" TextWrapping="Wrap"/>
+                </CheckBox>
+                <TextBlock x:Name="TimeServiceNote" Classes="muted small" Text="{Binding L.SetTimeServerNote}"
+                           IsVisible="{Binding ShowTimeServiceNote}" TextWrapping="Wrap" Margin="28,0,0,0"/>
+
                 <TextBlock Classes="section" Text="{Binding L.SetPorts}" TextWrapping="Wrap"/>
                 <TextBox x:Name="PortsBox" Text="{Binding Ports, Mode=TwoWay}" PlaceholderText="{Binding PortsHint}" TextWrapping="Wrap"/>
                 <TextBlock Classes="error small" Text="{Binding PortsError}" IsVisible="{Binding PortsError.Length}"/>
