@@ -14,8 +14,8 @@ public static class PlatformServices
     private static readonly TimeSpan HelperStopTimeout = TimeSpan.FromSeconds(15);
 
     public static string DefaultRestorePath => OperatingSystem.IsWindows()
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SimpleDhcp", "restore.json")
-        : "/var/lib/simple-dhcp/restore.json";
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "FieldDhcp", "restore.json")
+        : "/var/lib/field-dhcp/restore.json";
 
     /// <summary>같은 프로세스에서 쓰는 서버. 이미 관리자/root여야 한다.</summary>
     public static ServerManager CreateServerManager()

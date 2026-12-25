@@ -1,4 +1,4 @@
-# 간이 DHCP 서버 고지
+# 필드 DHCP 고지
 
 한국어(이 문서) · English: [NOTICE.en.md](NOTICE.en.md)
 
@@ -15,9 +15,9 @@
 ## 데이터
 
 - 별명, 장비 기록(MAC, IP, 호스트 이름, 시각), 예약, 설정은 아래 폴더의 `data.json`에만 저장합니다. 오류 기록 `crash.log`도 같은 폴더에 있습니다.
-  - Windows: `%APPDATA%\SimpleDhcp`
-  - Linux: `~/.config/SimpleDhcp`
-- PC 설정을 되돌리기 위한 복원 파일은 `%ProgramData%\SimpleDhcp`(Windows), `/var/lib/simple-dhcp`(Linux)에 둡니다. 어댑터 식별자와 추가한 주소가 들어 있습니다.
+  - Windows: `%APPDATA%\FieldDhcp`
+  - Linux: `~/.config/FieldDhcp`
+- PC 설정을 되돌리기 위한 복원 파일은 `%ProgramData%\FieldDhcp`(Windows), `/var/lib/field-dhcp`(Linux)에 둡니다. 어댑터 식별자와 추가한 주소가 들어 있습니다.
 - 위 파일과 저장한 CSV에는 내 장비 정보가 들어 있으므로 다른 사람에게 보낼 때 유의하십시오.
 - 텔레메트리, 자동 업데이트 확인, 오류 보고가 없습니다. 회사 홈페이지 링크는 누를 때만 열립니다.
 

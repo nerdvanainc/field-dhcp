@@ -2,7 +2,7 @@ namespace SimpleDhcp.Platform.Tests;
 
 public class LinuxAddressTests
 {
-    private const string Ip = "/usr/sbin/ip", Nmcli = "/usr/bin/nmcli", Profile = "simple-dhcp-temp-eth0";
+    private const string Ip = "/usr/sbin/ip", Nmcli = "/usr/bin/nmcli", Profile = "field-dhcp-temp-eth0";
 
     /// <summary>ip와 nmcli의 상태를 흉내 낸다.</summary>
     private sealed class FakeLinux
@@ -40,7 +40,7 @@ public class LinuxAddressTests
             if (line.EndsWith("connection show --active"))
                 return ok with { Output = ProfileActive ? $"{TempUuid}:{Device}\n" : Active is null ? "" : $"{Active}:{Device}\n" };
             if (line.EndsWith("NAME,UUID connection show"))
-                return ok with { Output = (ProfileExists ? $"simple-dhcp-temp-{Device}:{TempUuid}\n" : "") + $"Wired\\: one:{Sample.Uuid}\n" };
+                return ok with { Output = (ProfileExists ? $"field-dhcp-temp-{Device}:{TempUuid}\n" : "") + $"Wired\\: one:{Sample.Uuid}\n" };
             if (line.Contains("connection add"))
             {
                 ProfileExists = true;

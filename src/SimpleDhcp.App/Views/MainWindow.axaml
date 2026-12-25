@@ -5,7 +5,7 @@
         x:Class="SimpleDhcp.App.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="{Binding L.AppName}"
-        Icon="avares://SimpleDhcp/Assets/icon.ico"
+        Icon="avares://FieldDhcp/Assets/icon.ico"
         Width="640" Height="600" MinWidth="520" MinHeight="360">
     <Window.DataTemplates>
         <DataTemplate DataType="vm:DeviceCardViewModel">

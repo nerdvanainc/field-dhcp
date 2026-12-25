@@ -5,7 +5,7 @@
         x:Class="SimpleDhcp.App.Views.SettingsWindow"
         x:DataType="vm:SettingsViewModel"
         Title="{Binding L.Settings}"
-        Icon="avares://SimpleDhcp/Assets/icon.ico"
+        Icon="avares://FieldDhcp/Assets/icon.ico"
         Width="480" Height="640" MinWidth="420" MinHeight="420">
     <Grid RowDefinitions="*,Auto">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">

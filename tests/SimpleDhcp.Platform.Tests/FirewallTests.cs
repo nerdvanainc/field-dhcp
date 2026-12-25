@@ -2,7 +2,7 @@ namespace SimpleDhcp.Platform.Tests;
 
 public sealed class FirewallTests : IDisposable
 {
-    private const string Netsh = @"C:\Windows\System32\netsh.exe", Exe = @"C:\Program Files\SimpleDhcp\SimpleDhcp.exe";
+    private const string Netsh = @"C:\Windows\System32\netsh.exe", Exe = @"C:\Program Files\FieldDhcp\FieldDhcp.exe";
     private readonly FakeRunner _runner = new();
     private readonly TempDir _dir = new();
     public void Dispose() => _dir.Dispose();
@@ -15,8 +15,8 @@ public sealed class FirewallTests : IDisposable
         Assert.Null(await firewall.OpenAsync(Sample.Adapter(), Sample.Server, default));
         Assert.Equal(
             [
-                $"{Netsh} advfirewall firewall delete rule name=SimpleDhcp-DHCP-Server-{Sample.WinId}",
-                $"{Netsh} advfirewall firewall add rule name=SimpleDhcp-DHCP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=67 "
+                $"{Netsh} advfirewall firewall delete rule name=FieldDhcp-DHCP-Server-{Sample.WinId}",
+                $"{Netsh} advfirewall firewall add rule name=FieldDhcp-DHCP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=67 "
                     + $"localip=192.168.100.1,255.255.255.255 program={Exe} profile=any enable=yes",
             ], _runner.Calls);
     }
@@ -34,7 +34,7 @@ public sealed class FirewallTests : IDisposable
     {
         _runner.Respond = (_, _) => new CommandResult(1, "", "");
         await new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(Sample.WinId, default);
-        Assert.Contains(_runner.Calls, c => c.Contains($"delete rule name=SimpleDhcp-DHCP-Probe-{Sample.WinId}"));
+        Assert.Contains(_runner.Calls, c => c.Contains($"delete rule name=FieldDhcp-DHCP-Probe-{Sample.WinId}"));
     }
 
     private static string[] Deleted(FakeRunner runner) => runner.Calls
@@ -44,7 +44,7 @@ public sealed class FirewallTests : IDisposable
     public async Task 닫기는_자기_어댑터의_규칙만_지운다()
     {
         await new WindowsFirewall(_runner, Netsh, Exe).CloseAsync(Sample.WinId, default);
-        Assert.Equal([$"SimpleDhcp-DHCP-Server-{Sample.WinId}", $"SimpleDhcp-DHCP-Probe-{Sample.WinId}"], Deleted(_runner));
+        Assert.Equal([$"FieldDhcp-DHCP-Server-{Sample.WinId}", $"FieldDhcp-DHCP-Probe-{Sample.WinId}"], Deleted(_runner));
     }
 
     [Fact]
@@ -54,11 +54,11 @@ public sealed class FirewallTests : IDisposable
         await new WindowsFirewall(_runner, Netsh, Exe).CleanAsync([Sample.WinId, other, Sample.WinId], default);
         Assert.Equal(
             [
-                "SimpleDhcp-DHCP-Server", "SimpleDhcp-DHCP-Probe",
-                $"SimpleDhcp-DHCP-Server-{Sample.WinId}", $"SimpleDhcp-DHCP-Probe-{Sample.WinId}", $"SimpleDhcp-NTP-Server-{Sample.WinId}",
-                $"SimpleDhcp-TFTP-Server-{Sample.WinId}",
-                $"SimpleDhcp-DHCP-Server-{other}", $"SimpleDhcp-DHCP-Probe-{other}", $"SimpleDhcp-NTP-Server-{other}",
-                $"SimpleDhcp-TFTP-Server-{other}",
+                "FieldDhcp-DHCP-Server", "FieldDhcp-DHCP-Probe",
+                $"FieldDhcp-DHCP-Server-{Sample.WinId}", $"FieldDhcp-DHCP-Probe-{Sample.WinId}", $"FieldDhcp-NTP-Server-{Sample.WinId}",
+                $"FieldDhcp-TFTP-Server-{Sample.WinId}",
+                $"FieldDhcp-DHCP-Server-{other}", $"FieldDhcp-DHCP-Probe-{other}", $"FieldDhcp-NTP-Server-{other}",
+                $"FieldDhcp-TFTP-Server-{other}",
             ], Deleted(_runner));
         Assert.DoesNotContain(_runner.Calls, c => c.Contains('*'));
     }
@@ -77,13 +77,13 @@ public sealed class FirewallTests : IDisposable
         Assert.Null(await firewall.OpenTimeServerAsync(Sample.Adapter(), IPAddress.Parse("192.168.101.7"), 24, default));
         Assert.Equal(
             [
-                $"{Netsh} advfirewall firewall delete rule name=SimpleDhcp-NTP-Server-{Sample.WinId}",
-                $"{Netsh} advfirewall firewall add rule name=SimpleDhcp-NTP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=123 "
+                $"{Netsh} advfirewall firewall delete rule name=FieldDhcp-NTP-Server-{Sample.WinId}",
+                $"{Netsh} advfirewall firewall add rule name=FieldDhcp-NTP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=123 "
                     + $"localip=192.168.101.7 remoteip=192.168.101.0/24 program={Exe} profile=any enable=yes",
             ], _runner.Calls);
         _runner.Calls.Clear();
         await firewall.CloseTimeServerAsync(Sample.WinId, default);
-        Assert.Equal([$"SimpleDhcp-NTP-Server-{Sample.WinId}"], Deleted(_runner));
+        Assert.Equal([$"FieldDhcp-NTP-Server-{Sample.WinId}"], Deleted(_runner));
     }
 
     [Fact]
@@ -93,13 +93,13 @@ public sealed class FirewallTests : IDisposable
         Assert.Null(await firewall.OpenTftpServerAsync(Sample.Adapter(), IPAddress.Parse("192.168.101.7"), 24, default));
         Assert.Equal(
             [
-                $"{Netsh} advfirewall firewall delete rule name=SimpleDhcp-TFTP-Server-{Sample.WinId}",
-                $"{Netsh} advfirewall firewall add rule name=SimpleDhcp-TFTP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=69 "
+                $"{Netsh} advfirewall firewall delete rule name=FieldDhcp-TFTP-Server-{Sample.WinId}",
+                $"{Netsh} advfirewall firewall add rule name=FieldDhcp-TFTP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=69 "
                     + $"localip=192.168.101.7 remoteip=192.168.101.0/24 program={Exe} profile=any enable=yes",
             ], _runner.Calls);
         _runner.Calls.Clear();
         await firewall.CloseTftpServerAsync(Sample.WinId, default);
-        Assert.Equal([$"SimpleDhcp-TFTP-Server-{Sample.WinId}"], Deleted(_runner));
+        Assert.Equal([$"FieldDhcp-TFTP-Server-{Sample.WinId}"], Deleted(_runner));
     }
 
     [Fact]

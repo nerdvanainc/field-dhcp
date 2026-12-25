@@ -23,7 +23,7 @@ internal sealed unsafe class PktMonApi : IPktMonApi
     {
         var result = new byte[ConstraintSize];
         // Name[64]
-        System.Text.Encoding.Unicode.GetBytes("SimpleDhcp ARP").CopyTo(result, 0);
+        System.Text.Encoding.Unicode.GetBytes("FieldDhcp ARP").CopyTo(result, 0);
         BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(IsPresentAt), EtherTypePresent);
         BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(EtherTypeAt), EtherArp);
         return result;
@@ -134,7 +134,7 @@ internal sealed unsafe class PktMonApi : IPktMonApi
             nint handle = 0, session = 0, stream = 0;
             Check(_initialize(ApiVersion, null, &handle), "PacketMonitorInitialize");
             _handle = handle;
-            var name = string.Create(CultureInfo.InvariantCulture, $"SimpleDhcp-ARP-{Environment.ProcessId}");
+            var name = string.Create(CultureInfo.InvariantCulture, $"FieldDhcp-ARP-{Environment.ProcessId}");
             fixed (char* text = name) Check(_createSession(_handle, text, &session), "PacketMonitorCreateLiveSession");
             _session = session;
             fixed (byte* constraint = ArpConstraint())

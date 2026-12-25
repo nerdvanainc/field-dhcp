@@ -179,7 +179,7 @@ internal sealed class AppShell
 
     private void CreateTray()
     {
-        using var stream = AssetLoader.Open(new Uri("avares://SimpleDhcp/Assets/icon.ico"));
+        using var stream = AssetLoader.Open(new Uri("avares://FieldDhcp/Assets/icon.ico"));
         var open = new NativeMenuItem();
         var toggle = new NativeMenuItem();
         var exit = new NativeMenuItem();

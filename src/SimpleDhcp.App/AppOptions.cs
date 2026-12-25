@@ -3,7 +3,7 @@ namespace SimpleDhcp.App;
 /// <summary>명령줄 인자. --helper는 여기 오기 전에 처리한다.</summary>
 public sealed record AppOptions(bool Demo, bool Quit, string? Language, string? ScreenshotFolder)
 {
-    public const string Usage = "Usage: SimpleDhcp [--demo [--lang ko|en] [--screenshot <folder>]] | [--quit]";
+    public const string Usage = "Usage: FieldDhcp [--demo [--lang ko|en] [--screenshot <folder>]] | [--quit]";
 
     public static bool TryParse(string[] args, out AppOptions options)
     {

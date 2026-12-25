@@ -125,7 +125,7 @@ public class AboutTests
         var h = new Harness();
         var s = new SettingsViewModel(h.Vm);
         Assert.Empty(h.Opened);
-        Assert.Matches(@"^Simple DHCP \d+\.\d+\.\d+$", s.ProductText);
+        Assert.Matches(@"^Field DHCP \d+\.\d+\.\d+$", s.ProductText);
         Assert.Equal("Made by Nerdvana Inc.", s.MadeByText);
         await s.OpenWebsiteAsync();
         Assert.Equal("https://nerdvana.co.kr/", Assert.Single(h.Opened).AbsoluteUri);

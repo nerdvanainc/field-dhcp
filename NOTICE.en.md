@@ -1,4 +1,4 @@
-# Simple DHCP Notice
+# Field DHCP Notice
 
 English (this page) · 한국어: [NOTICE.md](NOTICE.md)
 
@@ -15,9 +15,9 @@ This program acts as a DHCP server and temporarily changes the PC's IP settings,
 ## Data
 
 - Aliases, device records (MAC, IP, host name, times), reservations and settings are stored only in `data.json` in the folder below. The error log `crash.log` is in the same folder.
-  - Windows: `%APPDATA%\SimpleDhcp`
-  - Linux: `~/.config/SimpleDhcp`
-- The restore file used to undo PC changes is in `%ProgramData%\SimpleDhcp` (Windows) or `/var/lib/simple-dhcp` (Linux). It contains adapter identifiers and the added addresses.
+  - Windows: `%APPDATA%\FieldDhcp`
+  - Linux: `~/.config/FieldDhcp`
+- The restore file used to undo PC changes is in `%ProgramData%\FieldDhcp` (Windows) or `/var/lib/field-dhcp` (Linux). It contains adapter identifiers and the added addresses.
 - These files and any CSV you save describe your devices. Keep that in mind before sending them to anyone.
 - There is no telemetry, automatic update check or error reporting. The company website link opens only when you click it.
 

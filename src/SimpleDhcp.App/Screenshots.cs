@@ -53,7 +53,7 @@ internal static partial class Screenshots
 
             // 가장 좁은 창과 긴 문구
             vm.ShowSample(ErrorCodes.RestoreFileInvalid,
-                ["InvalidDataException: Invalid restore file: version", @"C:\ProgramData\SimpleDhcp\restore.json"],
+                ["InvalidDataException: Invalid restore file: version", @"C:\ProgramData\FieldDhcp\restore.json"],
                 NoticeCodes.FirewallManual, ["sudo ufw allow in on eth0 to any port 67 proto udp"]);
             shell.Window.Width = 520;
             await Settle();
@@ -281,7 +281,7 @@ internal static partial class Screenshots
         await vm.StartAsync();
         await Task.Delay(3500);
         vm.ShowSample(ErrorCodes.RestoreFileInvalid,
-            ["InvalidDataException: Invalid restore file: version", @"C:\ProgramData\SimpleDhcp\restore.json"],
+            ["InvalidDataException: Invalid restore file: version", @"C:\ProgramData\FieldDhcp\restore.json"],
             NoticeCodes.FirewallManual, ["sudo ufw allow in on eth0 to any port 67 proto udp"]);
         shell.Window.Width = 520;
         shell.Window.Height = 360;

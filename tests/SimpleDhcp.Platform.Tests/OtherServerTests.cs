@@ -122,7 +122,7 @@ public class OtherServerTests
         await detector.FindAsync(Sample.Adapter(), Xid, default);
         Assert.Equal(["delete", "add", "delete"], runner.Calls.Select(c => c.Split(' ')[3]));
         Assert.Contains("localport=68", runner.Calls[1]);
-        Assert.All(runner.Calls, c => Assert.Contains($"name=SimpleDhcp-DHCP-Probe-{Sample.WinId}", c));
+        Assert.All(runner.Calls, c => Assert.Contains($"name=FieldDhcp-DHCP-Probe-{Sample.WinId}", c));
     }
 
     [Fact]

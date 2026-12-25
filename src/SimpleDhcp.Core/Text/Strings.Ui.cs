@@ -4,7 +4,7 @@ public static partial class Strings
 {
     private static (string Key, (string Ko, string En) Text)[] Ui =>
     [
-        ("ui.app_name", ("간이 DHCP 서버", "Simple DHCP")),
+        ("ui.app_name", ("필드 DHCP", "Field DHCP")),
         ("ui.adapter", ("어댑터", "Adapter")),
         ("ui.pc_ip", ("PC IP", "PC IP")),
         ("ui.prefix", ("접두사", "Prefix")),

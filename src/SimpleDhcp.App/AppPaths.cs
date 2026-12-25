@@ -5,10 +5,10 @@ namespace SimpleDhcp.App;
 /// </summary>
 public static class AppPaths
 {
-    private const string Folder = "SimpleDhcp";
+    private const string Folder = "FieldDhcp";
 
     /// <summary>실기 확인 때 진짜 사용자 데이터를 건드리지 않도록 폴더를 바꿀 수 있게 한다.</summary>
-    public const string OverrideVariable = "SIMPLEDHCP_DATA_DIR";
+    public const string OverrideVariable = "FIELDDHCP_DATA_DIR";
 
     public static string DataDirectory => Resolve(
         Environment.GetEnvironmentVariable(OverrideVariable),

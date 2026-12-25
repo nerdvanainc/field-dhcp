@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Version>0.1.0</Version>
-    <Product>Simple DHCP</Product>
+    <Product>Field DHCP</Product>
     <Company>Nerdvana Inc.</Company>
     <Copyright>Copyright (c) 2026 Nerdvana Inc.</Copyright>
   </PropertyGroup>

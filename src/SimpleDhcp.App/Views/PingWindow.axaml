@@ -5,7 +5,7 @@
         x:Class="SimpleDhcp.App.Views.PingWindow"
         x:DataType="vm:PingViewModel"
         Title="{Binding TitleText}"
-        Icon="avares://SimpleDhcp/Assets/icon.ico"
+        Icon="avares://FieldDhcp/Assets/icon.ico"
         Width="420" Height="480" MinWidth="340" MinHeight="380">
     <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Margin="14">
         <Grid ColumnDefinitions="*,Auto,Auto">

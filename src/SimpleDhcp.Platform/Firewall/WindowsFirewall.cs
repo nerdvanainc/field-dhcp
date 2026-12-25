@@ -32,8 +32,8 @@ internal sealed class WindowsFirewallRule(ICommandRunner runner, string netsh, s
 internal sealed class WindowsFirewall(ICommandRunner runner, string netsh, string program) : IFirewall
 {
     /// <summary>접두사이며, 어댑터를 나누기 전 버전이 쓰던 이름이기도 하다.</summary>
-    public const string ServerRule = "SimpleDhcp-DHCP-Server", ProbeRule = "SimpleDhcp-DHCP-Probe";
-    public const string TimeRule = "SimpleDhcp-NTP-Server", TftpRule = "SimpleDhcp-TFTP-Server";
+    public const string ServerRule = "FieldDhcp-DHCP-Server", ProbeRule = "FieldDhcp-DHCP-Probe";
+    public const string TimeRule = "FieldDhcp-NTP-Server", TftpRule = "FieldDhcp-TFTP-Server";
 
     public static string RuleName(string prefix, string adapterId) => $"{prefix}-{adapterId}";
 

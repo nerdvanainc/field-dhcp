@@ -1,10 +1,14 @@
-# Simple DHCP: give an address to a device on a direct cable
+# Field DHCP: a portable DHCP server for on-site work without a router
 
 English (this page) · 한국어: [README.md](README.md)
 
-Made and maintained by [Nerdvana Inc.](https://nerdvana.co.kr) · [Notice](NOTICE.en.md)
+Made and maintained by [Nerdvana Inc.](https://nerdvana.co.kr) · MIT License · [Notice](NOTICE.en.md)
 
 When a PC and a device are wired directly, without a router, there is no DHCP server and the device gets no address. This program turns the PC into a temporary DHCP server, shows the address it gave, and checks which services the device has open.
+
+![Field DHCP demo window with fake devices](docs/images/main-en.png)
+
+*Shown in `--demo` mode. All devices are fake.*
 
 - Supported: Windows 10/11 (x64), Linux (x64, arm64; arm64 has not been run yet)
 - No separate .NET installation is needed. Unpack the release and use the whole folder.
@@ -24,15 +28,15 @@ When a PC and a device are wired directly, without a router, there is no DHCP se
 1. Unpack the release and use **the whole folder**: the library files (`.dll`, `.so`) next to the executable are required. You can check the download against the `.sha256` file (`sha256sum -c <file>.sha256`, or `Get-FileHash` in PowerShell).
    - We recommend a folder that only administrators can write to (for example `Program Files` on Windows or `/opt` on Linux). In a folder other programs can write to, such as Downloads, a replaced file could end up running with administrator rights.
 2. Run it.
-   - Windows: `SimpleDhcp.exe`. It is not code-signed, so SmartScreen may warn you.
-   - Linux: `./SimpleDhcp`
+   - Windows: `FieldDhcp.exe`. It is not code-signed, so SmartScreen may warn you.
+   - Linux: `./FieldDhcp`
 3. Connect the device and select the adapter. Wired adapters are listed first.
 4. If the adapter has no static address, `192.168.100.1/24` is proposed for the PC (the next free subnet if it overlaps another adapter). You can change it.
 5. Press Start and approve the permission request (UAC on Windows, pkexec on Linux).
 6. Power on the device. When it gets an address, a card and a notification appear. Click the address to copy it.
 7. Press Stop when done. The program undoes what it changed.
 
-Opening the program does not start DHCP. `SimpleDhcp --demo` shows the window with fake devices and does not use the network.
+Opening the program does not start DHCP. `FieldDhcp --demo` shows the window with fake devices and does not use the network.
 
 ## Features
 
@@ -66,8 +70,8 @@ Static device search, TFTP and NTP work only while the server runs, and only on 
 
 The original state is written to a restore file before anything changes.
 
-- Windows: `%ProgramData%\SimpleDhcp\restore.json`
-- Linux: `/var/lib/simple-dhcp/restore.json`
+- Windows: `%ProgramData%\FieldDhcp\restore.json`
+- Linux: `/var/lib/field-dhcp/restore.json`
 
 If the window program ends, the privileged process restores on its own. If that process was also killed, or the PC lost power, the next run offers to restore. Restoring at logoff or shutdown is not guaranteed. If the restore file is damaged, the server refuses to start: check and reset the adapter settings yourself, then delete the file.
 
@@ -91,7 +95,7 @@ The tray icon may not appear on some desktops. Running the program again brings 
 
 ## Tested on real hardware
 
-As of 2026-12-25.
+As of 2026-12-25. The hardware tests used builds from before the rename (Simple DHCP).
 
 - Checked on Windows 11 with an early version of the command line test tool (`tools/DhcpCli`): adding and removing the temporary address, giving an address to one Raspberry Pi, the SSH port check, the DHCP firewall rule, refusing to start when another DHCP server is present, staying up across a link drop, and restoring after the window-side process was killed. [Records, in Korean](docs/2026-12-25/)
 - The published executables were run with `--demo` screen capture on Windows 11 and on WSL2 (Ubuntu 22.04). That WSL had no Korean font, so Korean text showed as boxes.

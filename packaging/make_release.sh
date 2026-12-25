@@ -12,8 +12,8 @@ rid="${2:?$usage}"
 force="${3:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 1.2.3: $version" >&2; exit 1; }
 case "$rid" in
-  win-x64) exe=SimpleDhcp.exe; ext=zip; natives=(av_libglesv2.dll libHarfBuzzSharp.dll libSkiaSharp.dll) ;;
-  linux-x64|linux-arm64) exe=SimpleDhcp; ext=tar.gz; natives=(libHarfBuzzSharp.so libSkiaSharp.so) ;;
+  win-x64) exe=FieldDhcp.exe; ext=zip; natives=(av_libglesv2.dll libHarfBuzzSharp.dll libSkiaSharp.dll) ;;
+  linux-x64|linux-arm64) exe=FieldDhcp; ext=tar.gz; natives=(libHarfBuzzSharp.so libSkiaSharp.so) ;;
   *) echo "Unknown rid: $rid" >&2; exit 1 ;;
 esac
 [ -z "$force" ] || [ "$force" = --force ] || { echo "$usage" >&2; exit 1; }
@@ -28,7 +28,7 @@ if [ "$rid" = win-x64 ] && [ "$on_windows" = 0 ] && ! command -v zip >/dev/null;
   exit 1
 fi
 
-name="SimpleDhcp-$version-$rid"
+name="FieldDhcp-$version-$rid"
 work="dist/work-$name"
 archive="dist/$name.$ext"
 publish="$work/publish"

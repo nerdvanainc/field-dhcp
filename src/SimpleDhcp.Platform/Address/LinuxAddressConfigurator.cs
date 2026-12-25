@@ -7,7 +7,7 @@ namespace SimpleDhcp.Platform;
 /// <summary>NetworkManager가 관리하는 장치는 메모리에만 있는 임시 프로필을, 아니면 ip 명령을 쓴다.</summary>
 internal sealed partial class LinuxAddressConfigurator(ICommandRunner runner, string ip, string? nmcli) : IAddressConfigurator
 {
-    private const string ProfilePrefix = "simple-dhcp-temp-";
+    private const string ProfilePrefix = "field-dhcp-temp-";
     private const int MaxLabel = 15; // IFNAMSIZ - 1
 
     private readonly Lock _gate = new();

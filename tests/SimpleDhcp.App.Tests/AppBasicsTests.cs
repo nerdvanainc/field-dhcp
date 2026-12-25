@@ -21,7 +21,7 @@ public class AppBasicsTests
     [Fact]
     public void Data_folder_is_per_user_and_differs_from_the_restore_folder()
     {
-        Assert.Equal(Path.Combine("base", "SimpleDhcp"), AppPaths.Resolve(null, "base"));
+        Assert.Equal(Path.Combine("base", "FieldDhcp"), AppPaths.Resolve(null, "base"));
         Assert.Equal("elsewhere", AppPaths.Resolve("elsewhere", "base"));
         Assert.NotEqual(Path.GetDirectoryName(PlatformServices.DefaultRestorePath), AppPaths.DataDirectory);
     }

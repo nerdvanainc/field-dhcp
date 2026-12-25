@@ -21,7 +21,7 @@ public sealed record TftpRootPolicy(IReadOnlyList<string> Closed, IReadOnlyList<
         else
         {
             closed.AddRange(["/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/root", "/sbin", "/sys", "/usr",
-                "/var/lib/simple-dhcp"]);
+                "/var/lib/field-dhcp"]);
         }
         return new(closed.Where(p => p.Length > 0).ToList(), whole.Where(p => p.Length > 0).ToList());
     }

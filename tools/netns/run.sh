@@ -49,10 +49,10 @@ in_ $C1 timeout 20 dhclient $D x1 2>&1 | grep -E "DHCP|bound|BOUND|REBOOT"
 echo "static device: $OLD, dhcp device: $(in_ $C1 ip -4 -o addr show x1 | awk '{print $4}')"
 kill $(cat $W/dhc.pid) 2>/dev/null
 section "server log"; cat $W/srv.log
-section "5 stop restores"; cat /var/lib/simple-dhcp/restore.json 2>/dev/null; echo; stop; ip -4 -o addr show s0; ls /var/lib/simple-dhcp
+section "5 stop restores"; cat /var/lib/field-dhcp/restore.json 2>/dev/null; echo; stop; ip -4 -o addr show s0; ls /var/lib/field-dhcp
 section "6 kill -9 then restore"
-start; kill -9 $SRV; wait $SRV 2>/dev/null; echo "after kill:"; ip -4 -o addr show s0; ls /var/lib/simple-dhcp
-$CLI restore --no-elevate; echo "restore exit $?"; ip -4 -o addr show s0; ls /var/lib/simple-dhcp
+start; kill -9 $SRV; wait $SRV 2>/dev/null; echo "after kill:"; ip -4 -o addr show s0; ls /var/lib/field-dhcp
+$CLI restore --no-elevate; echo "restore exit $?"; ip -4 -o addr show s0; ls /var/lib/field-dhcp
 section "7 another DHCP server is present"
 in_ $C2 ip addr flush dev x2; in_ $C2 ip addr add 10.9.9.1/24 dev x2
 printf 'start 10.9.9.50\nend 10.9.9.60\ninterface x2\nlease_file %s/l\npidfile %s/p\noption subnet 255.255.255.0\n' $W $W > $W/d.conf; touch $W/l

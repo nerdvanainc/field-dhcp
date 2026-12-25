@@ -153,6 +153,6 @@ public class WindowsTimeServiceTests
     {
         if (!OperatingSystem.IsWindows()) return;
         Assert.True(Enum.IsDefined(new WindowsServiceApi("w32time").Query()));
-        Assert.Equal(ServiceState.Missing, new WindowsServiceApi("SimpleDhcp-no-such-service").Query());
+        Assert.Equal(ServiceState.Missing, new WindowsServiceApi("FieldDhcp-no-such-service").Query());
     }
 }

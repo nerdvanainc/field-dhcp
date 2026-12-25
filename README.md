@@ -1,10 +1,14 @@
-# 간이 DHCP 서버 (Simple DHCP): 랜선으로 직접 연결한 장비에 IP 부여
+# 필드 DHCP (Field DHCP): 공유기 없는 현장에서 장비에 IP를 주는 간이 DHCP 서버
 
 한국어(이 페이지) · English: [README.en.md](README.en.md)
 
-제작·유지보수: [Nerdvana Inc.](https://nerdvana.co.kr) (㈜너드바나) · [고지](NOTICE.md)
+제작·유지보수: [Nerdvana Inc.](https://nerdvana.co.kr) (㈜너드바나) · 라이선스 MIT · [고지](NOTICE.md)
 
 공유기 없이 PC와 장비를 랜선으로 직접 연결하면 DHCP 서버가 없어 장비가 IP를 받지 못합니다. 이 프로그램은 PC를 임시 DHCP 서버로 만들어 장비에 IP를 주고, 준 IP를 알려 주고, 장비에 열려 있는 서비스를 확인합니다.
+
+![필드 DHCP 시연 화면: 가짜 장비 목록](docs/images/main-ko.png)
+
+*`--demo` 화면입니다. 장비는 모두 시연용 가짜 데이터입니다.*
 
 - 지원: Windows 10/11 (x64), Linux (x64, arm64. arm64는 실행을 확인하지 않았습니다)
 - .NET은 따로 설치하지 않아도 됩니다. 배포 파일을 풀면 나오는 폴더를 통째로 씁니다.
@@ -24,15 +28,15 @@
 1. 배포 파일을 풀어 **폴더째** 씁니다. 실행 파일 옆의 라이브러리 파일(`.dll`, `.so`)도 필요합니다. `.sha256` 파일로 받은 파일을 확인할 수 있습니다(`sha256sum -c <파일>.sha256`, Windows PowerShell은 `Get-FileHash`).
    - 관리자만 쓸 수 있는 폴더(예: Windows의 `Program Files`, Linux의 `/opt`)에 두는 것을 권합니다. 다운로드 폴더처럼 다른 프로그램이 쓸 수 있는 곳에 두면, 그 폴더의 파일이 바뀌었을 때 바뀐 파일이 관리자 권한으로 실행될 수 있습니다.
 2. 실행합니다.
-   - Windows: `SimpleDhcp.exe`. 코드 서명이 없어 SmartScreen 경고가 뜰 수 있습니다.
-   - Linux: `./SimpleDhcp`
+   - Windows: `FieldDhcp.exe`. 코드 서명이 없어 SmartScreen 경고가 뜰 수 있습니다.
+   - Linux: `./FieldDhcp`
 3. 장비를 랜선으로 연결하고, 목록에서 어댑터를 고릅니다. 유선 어댑터가 먼저 나옵니다.
 4. 어댑터에 고정 IP가 없으면 PC IP로 `192.168.100.1/24`를 제안합니다. 다른 어댑터의 대역과 겹치면 다음 대역을 제안하며, 고칠 수 있습니다.
 5. [시작]을 누르고 관리자 권한 요청(Windows UAC, Linux pkexec)을 승인합니다.
 6. 장비를 켭니다. 장비가 IP를 받으면 카드와 알림 창이 나타납니다. IP를 누르면 복사됩니다.
 7. 끝나면 [중지]를 누릅니다. 프로그램이 바꾼 설정을 되돌립니다.
 
-프로그램을 켜기만 해서는 DHCP가 동작하지 않습니다. `SimpleDhcp --demo`는 네트워크를 쓰지 않고 가짜 장비로 화면을 보여 줍니다.
+프로그램을 켜기만 해서는 DHCP가 동작하지 않습니다. `FieldDhcp --demo`는 네트워크를 쓰지 않고 가짜 장비로 화면을 보여 줍니다.
 
 ## 기능
 
@@ -66,8 +70,8 @@
 
 바꾸기 전에 원래 상태를 복원 파일에 적습니다.
 
-- Windows: `%ProgramData%\SimpleDhcp\restore.json`
-- Linux: `/var/lib/simple-dhcp/restore.json`
+- Windows: `%ProgramData%\FieldDhcp\restore.json`
+- Linux: `/var/lib/field-dhcp/restore.json`
 
 화면 프로그램이 끝나면 권한 프로세스가 스스로 되돌립니다. 권한 프로세스까지 강제로 끝났거나 전원이 꺼진 경우에는 다음 실행 때 [복원]을 제안합니다. 로그오프나 시스템 종료 때의 복원은 보장하지 못합니다. 복원 파일이 손상되면 서버가 시작을 거부하므로, 어댑터의 IP 설정을 직접 확인해 되돌린 뒤 파일을 지워야 합니다.
 
@@ -91,7 +95,7 @@ UDP 67 수신, PC의 IP 추가와 삭제, Windows 방화벽 규칙, ARP 패킷 �
 
 ## 실기 확인 상태
 
-2026-12-25 기준입니다.
+2026-12-25 기준입니다. 실기 시험은 이름을 바꾸기 전(Simple DHCP)의 빌드로 했습니다.
 
 - Windows 11에서 화면 없는 시험 도구(`tools/DhcpCli`)의 초기 버전으로 확인한 것: 임시 IP 추가와 제거, Raspberry Pi 1대에 IP 부여, SSH 포트 확인, DHCP 방화벽 규칙, 다른 DHCP 서버가 있을 때 시작 거부, 링크 끊김 뒤에도 동작 유지, 화면 쪽 프로세스를 강제 종료했을 때의 복원. [기록](docs/2026-12-25/)
 - 게시한 실행 파일은 Windows 11과 WSL2(Ubuntu 22.04)에서 `--demo` 화면 캡처까지 확인했습니다. 그 WSL에는 한글 글꼴이 없어 한글이 네모로 나왔습니다.

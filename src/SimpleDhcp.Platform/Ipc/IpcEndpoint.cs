@@ -22,7 +22,7 @@ internal interface IIpcListener : IDisposable
 /// <summary>Windows는 named pipe와 상대 PID, Linux는 Unix 소켓과 SO_PEERCRED의 uid로 상대를 확인한다.</summary>
 internal static partial class IpcEndpoint
 {
-    private const string PipePrefix = "SimpleDhcp-";
+    private const string PipePrefix = "FieldDhcp-";
     private const int SolSocket = 1, SoPeerCred = 17; // Linux x64, arm64
 
     /// <param name="peerUid">Linux에서 접속해야 할 상대의 uid. 운영에서는 0(root).</param>

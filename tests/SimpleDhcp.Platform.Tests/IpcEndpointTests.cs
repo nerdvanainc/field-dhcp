@@ -94,6 +94,6 @@ public sealed partial class IpcEndpointTests
         Assert.Equal(AccessControlType.Allow, rules[WindowsIdentity.GetCurrent().User!.Value].AccessControlType);
 
         using var listener = IpcEndpoint.Listen(0);
-        Assert.Matches(@"^SimpleDhcp-[0-9a-f]{32}$", listener.Address);
+        Assert.Matches(@"^FieldDhcp-[0-9a-f]{32}$", listener.Address);
     }
 }

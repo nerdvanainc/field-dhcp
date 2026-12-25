@@ -276,7 +276,7 @@ public sealed class FirewallRecordTests : IDisposable
         var text = File.ReadAllText(FilePath);
         Assert.Contains("\"version\": 2", text);
         Assert.Contains("firewallAdapters", text);
-        Assert.DoesNotContain("SimpleDhcp", text);
+        Assert.DoesNotContain("FieldDhcp", text);
     }
 
     [Theory]
