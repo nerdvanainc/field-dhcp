@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using SimpleDhcp.Core;
 using SimpleDhcp.Core.Diagnostics;
 using SimpleDhcp.Core.Dhcp;
+using SimpleDhcp.Core.Ntp;
 
 namespace SimpleDhcp.Platform;
 
@@ -13,18 +14,22 @@ public sealed record SessionDependencies(
     IPortOwner PortOwner, IRestoreStore Restore,
     Func<AdapterInfo, IPAddress, IDhcpTransport> CreateTransport,
     Func<AdapterInfo, IPAddress, IArpProbe> CreateArpProbe,
-    TimeProvider Time);
+    TimeProvider Time, ITimeService TimeService,
+    Func<AdapterInfo, IPAddress, INtpTransport> CreateTimeTransport);
 
 /// <summary>
 /// 어댑터 하나의 서버. 한 번 시작해서 끝나면 버린다.
-/// 검사 → 저장 → IP 적용 → 방화벽 → 수신의 순서와 되돌리기를 맡는다.
+/// 검사 → 저장 → IP 적용 → 방화벽 → 수신 → 시간 서버의 순서와 되돌리기를 맡는다.
+/// 시간 서버의 실패는 시간 서버만 끄고 DHCP는 계속한다.
 /// 되돌리기는 취소하지 않으며, 한 단계가 실패해도 나머지를 계속한다.
 /// 여러 어댑터에 걸친 일(잠금, 남은 복원, 시작 차례, 대역 겹침)은 <see cref="ServerManager"/>가 맡는다.
 /// </summary>
 internal sealed class ServerSession
 {
-    private const int ServerPort = 67;
+    private const int ServerPort = 67, TimePort = 123;
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(2);
+    private const int TimeOpenAttempts = 5;
+    private static readonly TimeSpan TimeOpenRetry = TimeSpan.FromMilliseconds(100);
 
     private readonly ServerManager host;
     private readonly SessionDependencies deps;
@@ -69,6 +74,19 @@ internal sealed class ServerSession
         public Task? Pump;
         public volatile bool Halted;
 
+        // 시간 서버
+        /// <summary>켜라고 했고 아직 포기하지 않았다.</summary>
+        public bool TimeWanted;
+        /// <summary>횟수 제한을 기억하므로 소켓을 다시 열어도 같은 것을 쓴다.</summary>
+        public NtpService? Time;
+        public INtpTransport? TimeTransport;
+        public CancellationTokenSource? TimeCancel;
+        public Task? TimePump;
+        public int TimeIndex;
+        /// <summary>소켓을 다시 열어야 한다.</summary>
+        public bool TimeStale;
+        public bool TimeFirewallOpened;
+
         public CancellationTokenSource Monitor { get; } = new();
         public SemaphoreSlim Changed { get; } = new(0, 1);
         public Task? Supervisor;
@@ -109,6 +127,7 @@ internal sealed class ServerSession
             run.Running = true;
             SetState(SessionState.Running);
             StartPump(run);
+            StartTimePump(run);
             deps.Adapters.Changed += OnAdaptersChanged;
             run.Supervisor = Task.Run(() => SuperviseAsync(run));
             return true;
@@ -192,10 +211,10 @@ internal sealed class ServerSession
 
         // 일부만 추가되고 실패할 수 있어 부르기 전에 표시한다
         run.FirewallOpened = true;
+        string? guidance;
         try
         {
-            if (await deps.Firewall.OpenAsync(run.Adapter, server, token).ConfigureAwait(false) is { } guidance)
-                Tell(NoticeCodes.FirewallManual, guidance);
+            guidance = await deps.Firewall.OpenAsync(run.Adapter, server, token).ConfigureAwait(false);
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
@@ -210,7 +229,8 @@ internal sealed class ServerSession
         }
         catch (SocketException e) when (e.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
         {
-            throw new StartFailure(ErrorCodes.PortInUse, ServerPort.ToString(CultureInfo.InvariantCulture), DescribeOwner());
+            throw new StartFailure(ErrorCodes.PortInUse, ServerPort.ToString(CultureInfo.InvariantCulture),
+                DescribeOwner(ServerPort));
         }
         catch (Exception e)
         {
@@ -218,8 +238,177 @@ internal sealed class ServerSession
         }
 
         lock (_gate)
-            run.Engine = new DhcpEngine(run.Request.Config with { Reservations = run.Reservations }, run.Request.KnownLeases,
+            // 옵션 42는 123번을 실제로 연 뒤에 켠다
+            run.Engine = new DhcpEngine(run.Request.Config with { Reservations = run.Reservations, TimeServer = false },
+                run.Request.KnownLeases,
                 (address, c) => run.Probe?.ProbeAsync(address, c) ?? Task.FromResult<MacAddress?>(null), deps.Time);
+
+        // Linux의 방화벽 안내는 하나로 모아 낸다
+        if (run.Request.Config.TimeServer && await StartTimeServerAsync(run, adapter, token).ConfigureAwait(false) is { } time)
+            guidance = guidance is null ? time : $"{guidance}\n{time}";
+        if (guidance is not null) Tell(NoticeCodes.FirewallManual, guidance);
+    }
+
+    /// <summary>
+    /// 시간 서비스 중지 → 방화벽 → 123번. 어느 단계가 실패해도 시간 서버만 끄고 돌아온다.
+    /// 반환값은 시간 서버의 방화벽 안내다.
+    /// </summary>
+    private async Task<string?> StartTimeServerAsync(Run run, AdapterInfo adapter, CancellationToken token)
+    {
+        var server = run.Request.Config.ServerAddress;
+        var prefix = run.Request.Config.PrefixLength;
+        try
+        {
+            await host.TimeHold.AcquireAsync(this, token).ConfigureAwait(false);
+        }
+        // 서비스 조작은 취소하지 않으므로 그 실패는 중지하는 중에도 시작 실패가 아니다
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Fail(ErrorCodes.TimeServiceStopFailed, ErrorText.Reason(e));
+            token.ThrowIfCancellationRequested();
+            return null;
+        }
+        token.ThrowIfCancellationRequested();
+        run.TimeWanted = true;
+
+        run.TimeFirewallOpened = true;
+        string? guidance;
+        try
+        {
+            guidance = await deps.Firewall.OpenTimeServerAsync(run.Adapter, server, prefix, token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Fail(ErrorCodes.TimeFirewallFailed, ErrorText.Reason(e));
+            await DropTimeServerAsync(run).ConfigureAwait(false);
+            return null;
+        }
+        token.ThrowIfCancellationRequested();
+
+        run.Time = new NtpService(server, prefix, deps.Time);
+        await OpenTimeTransportAsync(run, adapter, TimeOpenAttempts).ConfigureAwait(false);
+        return run.TimeWanted ? guidance : null;
+    }
+
+    /// <summary>열면 옵션 42를 켠다. 주소를 아직 쓸 수 없으면 다음 확인 때 다시 하고, 그 밖의 실패는 포기한다.</summary>
+    /// <param name="attempts">처음에는 방금 멈춘 서비스가 포트를 늦게 놓을 수 있어 몇 번 더 해 본다.</param>
+    private async Task OpenTimeTransportAsync(Run run, AdapterInfo adapter, int attempts)
+    {
+        try
+        {
+            for (var left = attempts; ; left--)
+            {
+                try
+                {
+                    run.TimeTransport = deps.CreateTimeTransport(adapter, run.Request.Config.ServerAddress);
+                    break;
+                }
+                catch (SocketException e) when (left > 1
+                    && e.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+                {
+                    await Task.Delay(TimeOpenRetry).ConfigureAwait(false);
+                }
+            }
+            run.TimeIndex = adapter.Index;
+            run.TimeStale = false;
+            run.Engine!.SetTimeServer(true);
+        }
+        catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressNotAvailable)
+        {
+            run.TimeStale = true;
+            run.Engine!.SetTimeServer(false);
+        }
+        catch (SocketException e) when (e.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+        {
+            Fail(ErrorCodes.TimePortInUse, DescribeOwner(TimePort));
+            await DropTimeServerAsync(run).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Fail(ErrorCodes.TimeServerFailed, ErrorText.Reason(e));
+            await DropTimeServerAsync(run).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>시간 서버만 끈다. 멈춰 둔 서비스는 다른 어댑터가 쓰지 않으면 바로 다시 시작한다.</summary>
+    private async Task DropTimeServerAsync(Run run)
+    {
+        run.TimeWanted = false;
+        run.Engine?.SetTimeServer(false);
+        await CloseTimeTransportAsync(run).ConfigureAwait(false);
+        if (run.TimeFirewallOpened && await CloseTimeFirewallAsync().ConfigureAwait(false)) run.TimeFirewallOpened = false;
+        await host.TimeHold.ReleaseAsync(this).ConfigureAwait(false);
+    }
+
+    private async Task<bool> CloseTimeFirewallAsync()
+    {
+        try
+        {
+            await deps.Firewall.CloseTimeServerAsync(AdapterId, CancellationToken.None).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Fail(ErrorCodes.FirewallCloseFailed, ErrorText.Reason(e));
+            return false;
+        }
+    }
+
+    private void StartTimePump(Run run)
+    {
+        if (run.TimeTransport is not { } transport) return;
+        var cancel = new CancellationTokenSource();
+        run.TimeCancel = cancel;
+        run.TimePump = Task.Run(() => TimePumpAsync(run, transport, cancel.Token));
+    }
+
+    private async Task TimePumpAsync(Run run, INtpTransport transport, CancellationToken token)
+    {
+        await foreach (var request in transport.ReceiveAsync(token).ConfigureAwait(false))
+        {
+            var received = deps.Time.GetUtcNow();
+            if (run.Halted || request.From.Port == 0) continue;
+            try
+            {
+                if (run.Time!.Handle(request.Data, request.From.Address, received) is not { } reply) continue;
+                await transport.SendAsync(reply, request.From, token).ConfigureAwait(false);
+                if (run.Time.ShouldReport(request.From.Address)) host.Raise(AdapterId, request.From.Address);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                // 장비가 다시 묻는다. 화면에 알릴 일은 아니다
+                System.Diagnostics.Trace.TraceWarning("Cannot answer a time request: {0}", e.Message);
+            }
+        }
+    }
+
+    /// <summary>소켓이 고장 났거나 주소, 링크, 인터페이스 번호가 바뀌었으면 다시 연다.</summary>
+    private async Task ReconcileTimeAsync(Run run, AdapterInfo adapter, CancellationToken token)
+    {
+        if (!run.TimeWanted) return;
+        if (run.TimePump is { IsCompleted: true }) run.TimeStale = true;
+        if (!run.TimeStale && run.TimeIndex == adapter.Index) return;
+        await CloseTimeTransportAsync(run).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        await OpenTimeTransportAsync(run, adapter, attempts: 1).ConfigureAwait(false);
+        StartTimePump(run);
+    }
+
+    private static async Task CloseTimeTransportAsync(Run run)
+    {
+        var (cancel, pump, transport) = (run.TimeCancel, run.TimePump, run.TimeTransport);
+        (run.TimeCancel, run.TimePump, run.TimeTransport) = (null, null, null);
+        if (cancel is not null) await cancel.CancelAsync().ConfigureAwait(false);
+        if (pump is not null) await pump.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        cancel?.Dispose();
+        try
+        {
+            if (transport is not null) await transport.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            System.Diagnostics.Trace.TraceWarning("Cannot close the time server socket: {0}", e.Message);
+        }
     }
 
     /// <summary>주소는 추가하기 전에 복원 파일에 적는다. 도중에 꺼져도 지울 수 있어야 한다.</summary>
@@ -290,9 +479,9 @@ internal sealed class ServerSession
         }
     }
 
-    private string DescribeOwner()
+    private string DescribeOwner(int port)
     {
-        try { return deps.PortOwner.Describe(ServerPort) ?? ""; }
+        try { return deps.PortOwner.Describe(port) ?? ""; }
         catch (Exception e)
         {
             System.Diagnostics.Trace.TraceWarning("Cannot find the port owner: {0}", e.Message);
@@ -429,13 +618,18 @@ internal sealed class ServerSession
                 Tell(NoticeCodes.LinkDown, run.Adapter.Name);
             }
             run.LinkDown = true;
+            run.TimeStale = true;
             return;
         }
         if (run.LinkDown) Tell(NoticeCodes.LinkUp, adapter.Name);
         run.LinkDown = false;
 
         var server = run.Request.Config.ServerAddress;
-        if (adapter.HasAddress(server)) run.AddressLost = false;
+        if (adapter.HasAddress(server))
+        {
+            if (run.AddressLost) run.TimeStale = true;
+            run.AddressLost = false;
+        }
         else if (!run.Owned)
         {
             if (!run.AddressLost) Tell(NoticeCodes.AddressMissing, server.ToString());
@@ -448,10 +642,12 @@ internal sealed class ServerSession
                 await deps.Addresses.ApplyAsync(adapter, server, run.Request.Config.PrefixLength, token).ConfigureAwait(false);
                 Tell(NoticeCodes.AddressReapplied, server.ToString());
                 run.AddressLost = false;
+                run.TimeStale = true;
             }
             catch (AddressAlreadyPresentException)
             {
                 run.AddressLost = false; // 앞서 우리가 넣은 것이 남아 있다
+                run.TimeStale = true;
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
@@ -460,6 +656,8 @@ internal sealed class ServerSession
                 return;
             }
         }
+
+        await ReconcileTimeAsync(run, adapter, token).ConfigureAwait(false);
 
         if (adapter.Index == run.Index && run.Transport is not null) return;
         await CloseTransportAsync(run).ConfigureAwait(false);
@@ -512,9 +710,13 @@ internal sealed class ServerSession
         await run.Monitor.CancelAsync().ConfigureAwait(false);
         if (run.Supervisor is not null) await run.Supervisor.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await CloseTransportAsync(run).ConfigureAwait(false);
+        await CloseTimeTransportAsync(run).ConfigureAwait(false);
 
+        if (run.TimeFirewallOpened) faulted |= !await CloseTimeFirewallAsync().ConfigureAwait(false);
         if (run.FirewallOpened) faulted |= !await CloseFirewallAsync().ConfigureAwait(false);
         if (run.Saved is { } saved) faulted |= !await UndoAsync(saved).ConfigureAwait(false);
+        // 123번을 놓은 뒤에 시간 서비스를 다시 시작한다
+        faulted |= !await host.TimeHold.ReleaseAsync(this).ConfigureAwait(false);
         lock (_gate)
         {
             _ended = true;

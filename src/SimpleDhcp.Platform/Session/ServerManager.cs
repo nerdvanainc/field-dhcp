@@ -26,9 +26,15 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
 
     internal NetworkProbes Probes { get; } = new();
 
+    private TimeServiceHold? _timeHold;
+    /// <summary>어댑터들이 함께 쓰는 시간 서비스 중지.</summary>
+    internal TimeServiceHold TimeHold => LazyInitializer.EnsureInitialized(ref _timeHold, () => new TimeServiceHold(
+        deps.TimeService, deps.Restore, notice => Raise(null, notice), error => Raise(null, error)));
+
     public event Action<string, SessionState>? StateChanged;
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
+    public event Action<string, IPAddress>? TimeServed;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -98,6 +104,8 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
         {
             var entries = Load();
             if (sweep) await SweepAsync(entries).ConfigureAwait(false);
+            // 앞의 실행이 멈춰 둔 시간 서비스. 시간 서버를 끈 채 시작해도 되돌리며, 실패해도 DHCP는 시작한다
+            await TimeHold.RecoverAsync().ConfigureAwait(false);
             SessionError? mine = null;
             foreach (var entry in entries)
             {
@@ -298,8 +306,13 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
         var readable = true;
         try
         {
-            if (deps.Restore.Exists) entries = Load();
-            if (entries.Count == 0) Raise(null, new SessionNotice(NoticeCodes.NothingToRestore, []));
+            var timeStopped = false;
+            if (deps.Restore.Exists)
+            {
+                entries = Load();
+                timeStopped = deps.Restore.TimeServiceStopped;
+            }
+            if (entries.Count == 0 && !timeStopped) Raise(null, new SessionNotice(NoticeCodes.NothingToRestore, []));
         }
         catch (StartFailure e)
         {
@@ -316,6 +329,9 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
             clean = false;
         }
 
+        var timeRestored = await TimeHold.RecoverAsync().ConfigureAwait(false);
+        clean &= timeRestored;
+
         string[] faulted;
         lock (_gate) faulted = _states.Where(p => p.Value == SessionState.Faulted).Select(p => p.Key).ToArray();
         try
@@ -329,7 +345,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
             return false;
         }
         // 항목이 남지 않은 어댑터는 더 되돌릴 것이 없다
-        if (readable)
+        if (readable && timeRestored)
             foreach (var id in faulted.Where(id => !failed.Contains(id))) Report(id, SessionState.Stopped);
         return clean;
     }
@@ -383,6 +399,8 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     internal void Raise(string adapterId, LeaseEvent e) => Invoke(() => LeaseChanged?.Invoke(adapterId, e));
 
     internal void Raise(string adapterId, DhcpActivity activity) => Invoke(() => Activity?.Invoke(adapterId, activity));
+
+    internal void Raise(string adapterId, IPAddress device) => Invoke(() => TimeServed?.Invoke(adapterId, device));
 
     internal void Raise(string? adapterId, SessionNotice notice) => Invoke(() => Notice?.Invoke(adapterId, notice));
 

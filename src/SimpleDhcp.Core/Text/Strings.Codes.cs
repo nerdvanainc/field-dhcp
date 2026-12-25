@@ -38,6 +38,15 @@ public static partial class Strings
         ("error.subnet-overlap", ("{0}의 대역({1})과 겹칩니다. 어댑터마다 다른 대역의 IP를 지정하세요.", "The subnet overlaps with {0} ({1}). Give each adapter a different subnet.")),
         ("error.same-network", ("{0}과(와) 같은 망에 연결되어 있어 시작하지 않았습니다. 두 어댑터를 서로 다른 스위치에 연결하세요.", "This adapter is on the same network as {0}, so it was not started. Connect the two adapters to separate switches.")),
 
+        ("error.time-service-stop-failed", ("Windows 시간 서비스를 멈추지 못해 시간 서버를 끄고 계속합니다.", "Could not stop the Windows Time service, so the time server is off. DHCP keeps running.")),
+        ("error.time-service-start-failed", ("Windows 시간 서비스를 다시 시작하지 못했습니다. 관리자 권한 명령 프롬프트에서 net start w32time 을 실행하세요.", "Could not start the Windows Time service again. Run \"net start w32time\" in an administrator command prompt.")),
+        ("error.time-port-in-use", ("UDP 123 포트를 다른 프로그램이 쓰고 있어 시간 서버를 끄고 계속합니다. {0}", "UDP port 123 is used by another program, so the time server is off. {0}")),
+        ("error.time-firewall-failed", ("시간 서버의 방화벽 규칙을 추가하지 못해 시간 서버를 끄고 계속합니다.", "Could not add the time server's firewall rule, so the time server is off.")),
+        ("error.time-server-failed", ("시간 서버에 문제가 생겨 시간 서버를 끄고 계속합니다.", "The time server failed and is off. DHCP keeps running.")),
+
+        ("notice.time-service-stopped", ("Windows 시간 서비스를 잠시 멈췄습니다. 서버를 중지하면 다시 시작합니다.", "The Windows Time service is paused while the server runs. It starts again when you stop the server.")),
+        ("notice.time-service-restarted", ("Windows 시간 서비스를 다시 시작했습니다.", "The Windows Time service was started again.")),
+
         ("notice.restored-leftover", ("이전 실행에서 남은 설정을 되돌렸습니다: {0}", "Restored settings left by an earlier run: {0}")),
         ("notice.restored", ("PC의 설정을 되돌렸습니다: {0}", "Restored the PC's settings: {0}")),
         ("notice.nothing-to-restore", ("되돌릴 것이 없습니다.", "Nothing to restore.")),

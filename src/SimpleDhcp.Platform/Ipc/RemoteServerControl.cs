@@ -53,6 +53,7 @@ internal sealed class RemoteServerControl(
     public event Action<string, SessionState>? StateChanged;
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
+    public event Action<string, IPAddress>? TimeServed;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -271,6 +272,9 @@ internal sealed class RemoteServerControl(
             case ActivityMessage activity:
                 Raise(Activity, IpcConvert.AdapterId(activity.AdapterId),
                     new DhcpActivity(IpcConvert.Name<DhcpActivityKind>(activity.Kind), IpcConvert.Mac(activity.Mac)));
+                break;
+            case TimeServedMessage served:
+                Raise(TimeServed, IpcConvert.AdapterId(served.AdapterId), IpcConvert.Address(served.Address));
                 break;
             case NoticeMessage notice:
                 Raise(Notice, IpcConvert.OptionalAdapterId(notice.AdapterId), new SessionNotice(notice.Code, Args(notice.Args)));

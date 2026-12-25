@@ -13,7 +13,8 @@ internal sealed record RestoreEntryDto(
 /// <summary>버전 2는 Entries, 버전 1은 항목 하나의 값이 바로 들어 있다. 둘을 섞은 것은 거부한다.</summary>
 internal sealed record RestoreDto(
     int Version, List<RestoreEntryDto?>? Entries = null, string? AdapterId = null, string? AdapterName = null,
-    string? Method = null, List<RestoreAddressDto?>? Addresses = null, string? PreviousConnection = null);
+    string? Method = null, List<RestoreAddressDto?>? Addresses = null, string? PreviousConnection = null,
+    bool? TimeServiceStopped = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -22,7 +23,7 @@ internal sealed record RestoreDto(
 internal sealed partial class RestoreContext : JsonSerializerContext;
 
 /// <summary>
-/// 복원 파일. 어댑터별 항목의 목록이며, 바꿀 때마다 전체를 원자적으로 다시 쓴다.
+/// 복원 파일. 어댑터별 항목의 목록과 시간 서비스를 멈춘 표시이며, 바꿀 때마다 전체를 원자적으로 다시 쓴다.
 /// 관리자/root 프로세스가 읽으므로 내용을 믿지 않고 모든 값을 검증한다.
 /// </summary>
 public sealed partial class RestoreStore : IRestoreStore
@@ -74,18 +75,23 @@ public sealed partial class RestoreStore : IRestoreStore
     /// <summary>파일이 없으면 비어 있다. 내용이 잘못되었으면 InvalidDataException.</summary>
     public IReadOnlyList<SavedAddress> Load()
     {
-        lock (_file) return Read();
+        lock (_file) return Read().Entries;
+    }
+
+    public bool TimeServiceStopped
+    {
+        get { lock (_file) return Read().TimeStopped; }
     }
 
     public void Save(SavedAddress saved)
     {
         lock (_file)
         {
-            var entries = Read().ToList();
+            var (entries, timeStopped) = Read();
             var at = entries.FindIndex(e => Same(e.AdapterId, saved.AdapterId));
             if (at < 0) entries.Add(saved);
             else entries[at] = saved;
-            Write(entries);
+            Write(entries, timeStopped);
         }
     }
 
@@ -93,15 +99,17 @@ public sealed partial class RestoreStore : IRestoreStore
     {
         lock (_file)
         {
-            var entries = Read().ToList();
-            if (entries.RemoveAll(e => Same(e.AdapterId, adapterId)) == 0) return;
-            if (entries.Count > 0)
-            {
-                Write(entries);
-                return;
-            }
-            File.Delete(_path);
-            if (OperatingSystem.IsLinux()) UnixFile.SyncDirectory(Path.GetDirectoryName(_path)!);
+            var (entries, timeStopped) = Read();
+            if (entries.RemoveAll(e => Same(e.AdapterId, adapterId)) > 0) Write(entries, timeStopped);
+        }
+    }
+
+    public void SetTimeServiceStopped(bool stopped)
+    {
+        lock (_file)
+        {
+            var (entries, timeStopped) = Read();
+            if (timeStopped != stopped) Write(entries, stopped);
         }
     }
 
@@ -109,7 +117,7 @@ public sealed partial class RestoreStore : IRestoreStore
     private static bool Same(string a, string b)
         => string.Equals(a, b, a.StartsWith('{') ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    private IReadOnlyList<SavedAddress> Read()
+    private (List<SavedAddress> Entries, bool TimeStopped) Read()
     {
         byte[] bytes;
         try
@@ -122,7 +130,7 @@ public sealed partial class RestoreStore : IRestoreStore
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return [];
+            return ([], false);
         }
 
         try
@@ -138,12 +146,19 @@ public sealed partial class RestoreStore : IRestoreStore
         }
     }
 
-    private void Write(IReadOnlyList<SavedAddress> entries)
+    /// <summary>남길 것이 없으면 파일을 지운다.</summary>
+    private void Write(IReadOnlyList<SavedAddress> entries, bool timeStopped)
     {
+        if (entries.Count == 0 && !timeStopped)
+        {
+            File.Delete(_path);
+            if (OperatingSystem.IsLinux()) UnixFile.SyncDirectory(Path.GetDirectoryName(_path)!);
+            return;
+        }
         var dto = new RestoreDto(Version, entries.Select(saved => (RestoreEntryDto?)new RestoreEntryDto(
             saved.AdapterId, saved.AdapterName, saved.Method.ToString(),
             saved.Addresses.Select(a => (RestoreAddressDto?)new RestoreAddressDto(a.Address.ToString(), a.PrefixLength)).ToList(),
-            saved.PreviousConnection)).ToList());
+            saved.PreviousConnection)).ToList(), TimeServiceStopped: timeStopped ? true : null);
         Validate(dto); // 읽지 못할 것은 쓰지 않는다
         var bytes = JsonSerializer.SerializeToUtf8Bytes(dto, RestoreContext.Default.RestoreDto);
         if (bytes.Length > MaxBytes) throw new InvalidDataException("Restore data is too large");
@@ -199,16 +214,18 @@ public sealed partial class RestoreStore : IRestoreStore
 
     private static InvalidDataException Bad(string field) => new($"Invalid restore file: {field}");
 
-    private static List<SavedAddress> Validate(RestoreDto? dto)
+    private static (List<SavedAddress> Entries, bool TimeStopped) Validate(RestoreDto? dto)
     {
         if (dto is null) throw Bad("version");
         var flat = dto.AdapterId is not null || dto.AdapterName is not null || dto.Method is not null
             || dto.Addresses is not null || dto.PreviousConnection is not null;
-        if (dto.Version == 1 && dto.Entries is null)
-            return [ValidateEntry(new(dto.AdapterId, dto.AdapterName, dto.Method, dto.Addresses, dto.PreviousConnection))];
+        if (dto.Version == 1 && dto.Entries is null && dto.TimeServiceStopped is null)
+            return ([ValidateEntry(new(dto.AdapterId, dto.AdapterName, dto.Method, dto.Addresses, dto.PreviousConnection))], false);
         if (dto.Version != Version || flat) throw Bad("version");
-        // 빈 목록은 쓰지 않는다. 마지막 항목을 지우면 파일을 지운다
-        if (dto.Entries is not { Count: > 0 and <= MaxEntries } list) throw Bad("entries");
+        var timeStopped = dto.TimeServiceStopped == true;
+        var list = dto.Entries ?? [];
+        // 남길 것이 없는 파일은 쓰지 않고 지운다
+        if (list.Count > MaxEntries || (list.Count == 0 && !timeStopped)) throw Bad("entries");
         var entries = new List<SavedAddress>();
         foreach (var item in list)
         {
@@ -216,7 +233,7 @@ public sealed partial class RestoreStore : IRestoreStore
             if (entries.Any(e => Same(e.AdapterId, entry.AdapterId))) throw Bad("adapterId");
             entries.Add(entry);
         }
-        return entries;
+        return (entries, timeStopped);
     }
 
     private static SavedAddress ValidateEntry(RestoreEntryDto dto)

@@ -26,6 +26,12 @@ public sealed record DhcpServerConfig(
 {
     /// <summary>네트워크 부팅용 파일 이름. 있으면 DHCP 응답에 서버 주소와 함께 넣는다.</summary>
     public string? BootFile { get; init; }
+
+    /// <summary>
+    /// 시간 서버(설계 14장). 세션에 요청할 때는 켜라는 뜻이고, DHCP 엔진에는 123번을 실제로 연 경우에만 켠 값을 준다
+    /// (응답의 옵션 42).
+    /// </summary>
+    public bool TimeServer { get; init; }
 }
 
 /// <summary>장비에 준 IP. 만료된 뒤에도 같은 IP를 다시 주기 위해 기억한다.</summary>

@@ -20,6 +20,7 @@ namespace SimpleDhcp.Platform;
 [JsonDerivedType(typeof(NoticeMessage), "notice")]
 [JsonDerivedType(typeof(ErrorMessage), "error")]
 [JsonDerivedType(typeof(ActivityMessage), "activity")]
+[JsonDerivedType(typeof(TimeServedMessage), "timeServed")]
 internal abstract record IpcMessage;
 
 /// <summary>Id는 처리가 끝났다는 reply 메시지의 ReplyTo로 돌아온다.</summary>
@@ -31,7 +32,7 @@ internal sealed record LeaseDto(string Mac, string Address, string? HostName, Da
 internal sealed record StartCommand(
     int Id, string AdapterId, string ServerAddress, int PrefixLength, string PoolFirst, string PoolLast, int LeaseSeconds,
     bool SendGateway, string[] Dns, ReservationDto[] Reservations, LeaseDto[] Leases,
-    bool AllowUnverified, bool AllowConnectedNetwork, string? BootFile = null) : IpcCommand(Id);
+    bool AllowUnverified, bool AllowConnectedNetwork, string? BootFile = null, bool TimeServer = false) : IpcCommand(Id);
 /// <summary>AdapterId가 null이면 모든 어댑터다.</summary>
 internal sealed record StopCommand(int Id, string? AdapterId = null) : IpcCommand(Id);
 internal sealed record SetReservationsCommand(int Id, ReservationDto[] Reservations) : IpcCommand(Id);
@@ -44,6 +45,7 @@ internal sealed record LeaseMessage(string AdapterId, string Kind, LeaseDto? Lea
 internal sealed record NoticeMessage(string Code, string[] Args, string? AdapterId = null) : IpcMessage;
 internal sealed record ErrorMessage(string Code, string[] Args, string? AdapterId = null) : IpcMessage;
 internal sealed record ActivityMessage(string AdapterId, string Kind, string Mac) : IpcMessage;
+internal sealed record TimeServedMessage(string AdapterId, string Address) : IpcMessage;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -67,7 +69,7 @@ internal static class IpcConvert
         var command = new StartCommand(id, request.AdapterId, config.ServerAddress.ToString(), config.PrefixLength,
             config.PoolFirst.ToString(), config.PoolLast.ToString(), (int)Math.Min(config.LeaseTime.TotalSeconds, int.MaxValue),
             config.SendGateway, config.DnsServers.Select(d => d.ToString()).ToArray(), ToDto(config.Reservations), leases,
-            request.AllowUnverified, request.AllowConnectedNetwork, config.BootFile);
+            request.AllowUnverified, request.AllowConnectedNetwork, config.BootFile, config.TimeServer);
         while (command.Leases.Length > 0 && LineChannel.Serialize(command).Length >= LineChannel.MaxMessage)
             command = command with { Leases = command.Leases[..(command.Leases.Length * 3 / 4)] };
         return command;
@@ -84,7 +86,7 @@ internal static class IpcConvert
         Require(c.BootFile is null || c.BootFile.Length <= MaxBootFile, "bootFile");
         var config = new DhcpServerConfig(Address(c.ServerAddress), c.PrefixLength, Address(c.PoolFirst), Address(c.PoolLast),
             TimeSpan.FromSeconds(c.LeaseSeconds), c.SendGateway, c.Dns.Select(Address).ToArray(), ToMap(c.Reservations))
-            { BootFile = c.BootFile };
+            { BootFile = c.BootFile, TimeServer = c.TimeServer };
         return new SessionRequest(c.AdapterId, config, c.Leases.Select(FromDto).ToArray(), c.AllowUnverified, c.AllowConnectedNetwork);
     }
 

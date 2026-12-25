@@ -23,17 +23,18 @@ internal static class Cli
         Usage:
           DhcpCli adapters
           DhcpCli start --adapter <id|name> --address <ip/prefix> [--allow-unverified] [--allow-connected]
-                        [--seconds N] [--no-elevate | --sudo]
+                        [--time-server] [--seconds N] [--no-elevate | --sudo]
           DhcpCli restore [--no-elevate | --sudo]
           DhcpCli help
 
+          --time-server answer NTP requests on UDP 123 (Windows: pauses the Windows Time service)
           --no-elevate  run the server in this process (the shell must already be elevated/root)
           --sudo        Linux only: start the helper with sudo instead of pkexec
         """;
 
     private sealed record Options(
         string? Adapter, IPAddress? Address, int Prefix, int? Seconds,
-        bool AllowUnverified, bool AllowConnected, bool NoElevate, bool Sudo);
+        bool AllowUnverified, bool AllowConnected, bool NoElevate, bool Sudo, bool TimeServer);
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -43,7 +44,7 @@ internal static class Cli
                 return ListAdapters();
             case "start" when Parse(args[1..]) is { Adapter: not null, Address: not null } start:
                 return await StartAsync(start);
-            case "restore" when Parse(args[1..]) is { Adapter: null, Address: null, Seconds: null } restore:
+            case "restore" when Parse(args[1..]) is { Adapter: null, Address: null, Seconds: null, TimeServer: false } restore:
                 return await RestoreAsync(restore);
             case null or "help" or "--help":
                 Console.WriteLine(Help);
@@ -56,7 +57,7 @@ internal static class Cli
 
     private static Options? Parse(string[] args)
     {
-        var options = new Options(null, null, 0, null, false, false, false, false);
+        var options = new Options(null, null, 0, null, false, false, false, false, false);
         for (var i = 0; i < args.Length; i++)
         {
             var value = i + 1 < args.Length ? args[i + 1] : null;
@@ -77,6 +78,9 @@ internal static class Cli
                     && seconds is > 0 and <= 86400:
                     options = options with { Seconds = seconds };
                     i++;
+                    break;
+                case "--time-server":
+                    options = options with { TimeServer = true };
                     break;
                 case "--allow-unverified":
                     options = options with { AllowUnverified = true };
@@ -145,7 +149,7 @@ internal static class Cli
             Print("error adapter-not-found (see: DhcpCli adapters)");
             return Failed;
         }
-        var config = DhcpConfigRules.CreateDefault(options.Address!, options.Prefix);
+        var config = DhcpConfigRules.CreateDefault(options.Address!, options.Prefix) with { TimeServer = options.TimeServer };
         if (DhcpConfigRules.Validate(config) is { } invalid)
         {
             Print($"error config-invalid {invalid}");
@@ -229,6 +233,7 @@ internal static class Cli
         control.StateChanged += (_, state) => Print($"state {state}");
         control.Notice += (_, n) => Print($"notice {n.Code} {string.Join(" | ", n.Args)}".TrimEnd());
         control.Error += (_, e) => Print($"error {e.Code} {string.Join(" | ", e.Args)}".TrimEnd());
+        control.TimeServed += (_, address) => Print($"time {address}");
         control.LeaseChanged += (_, e) => Print(e.Lease is { } l
             ? $"lease {e.Kind} ip={l.Address} mac={l.Mac} host={l.HostName ?? "-"}"
             : $"lease {e.Kind} {e.OtherServer}".TrimEnd());

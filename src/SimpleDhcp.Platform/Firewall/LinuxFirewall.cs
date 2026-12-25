@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using SimpleDhcp.Core;
 
@@ -16,6 +17,20 @@ internal sealed class LinuxFirewall(ICommandRunner runner, string ufwConf, strin
     }
 
     public Task CloseAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
+
+    public async Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+    {
+        var network = Ipv4.FromUInt(Ipv4.ToUInt(serverAddress) & Ipv4.Mask(prefix));
+        var commands = new List<string>();
+        if (IsUfwEnabled())
+            commands.Add(string.Create(CultureInfo.InvariantCulture,
+                $"sudo ufw allow in on {a.Id} from {network}/{prefix} to any port 123 proto udp"));
+        if (await IsFirewalldActiveAsync(runner, systemctl, c).ConfigureAwait(false))
+            commands.Add("sudo firewall-cmd --add-port=123/udp");
+        return commands.Count == 0 ? null : string.Join('\n', commands);
+    }
+
+    public Task CloseTimeServerAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
 
     public Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c) => Task.CompletedTask;
 

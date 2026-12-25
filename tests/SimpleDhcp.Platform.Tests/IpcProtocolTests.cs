@@ -20,6 +20,7 @@ public sealed class IpcProtocolTests
             new StateMessage("a", "Running"), new ReplyMessage(1, true), new LeaseMessage("a", "Granted", lease, null),
             new NoticeMessage("link-down", ["eth0"]), new ErrorMessage("other-server", ["192.168.100.9"]),
             new ActivityMessage("a", "Offer", "02:00:00:00:00:99"), new StopCommand(5, "a"),
+            new TimeServedMessage("a", "192.168.100.100"),
         ];
         var stream = new MemoryStream();
         var writer = new LineChannel(stream);
@@ -51,6 +52,8 @@ public sealed class IpcProtocolTests
     [InlineData("""{"type":"activity","adapterId":"a","kind":"Offer","mac":null}""")]
     [InlineData("""{"type":"activity","kind":"Offer","mac":"02:00:00:00:00:99"}""")]
     [InlineData("""{"type":"state","state":"Running"}""")]
+    [InlineData("""{"type":"timeServed","adapterId":"a"}""")]
+    [InlineData("""{"type":"timeServed","adapterId":"a","address":"10.0.0.2","mac":"x"}""")]
     [InlineData("""{"type":"setReservations","id":1,"reservations":[{"mac":"02:00:00:00:00:99","address":"10.0.0.2","x":1}]}""")]
     public async Task 모르는_종류와_필드와_잘못된_형식은_거부한다(string line)
         => await Assert.ThrowsAsync<IpcProtocolException>(() => Reading(line + "\n").ReadAsync(None));
@@ -117,6 +120,18 @@ public sealed class IpcProtocolTests
         Assert.Equal(request.Config.DnsServers, back.Config.DnsServers);
         Assert.Equal(request.Config.Reservations, back.Config.Reservations);
         Assert.Equal(request.KnownLeases, back.KnownLeases);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 시간_서버_설정을_전달한다(bool on)
+    {
+        var request = Rig.Request();
+        request = request with { Config = request.Config with { TimeServer = on } };
+        var line = LineChannel.Serialize(IpcConvert.ToCommand(1, request));
+        var command = (StartCommand)System.Text.Json.JsonSerializer.Deserialize(line, IpcContext.Default.IpcMessage)!;
+        Assert.Equal(on, IpcConvert.ToRequest(command).Config.TimeServer);
     }
 
     [Fact]
