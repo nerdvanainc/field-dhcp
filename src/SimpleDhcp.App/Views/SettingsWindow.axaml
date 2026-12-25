@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SimpleDhcp.App.ViewModels"
+        xmlns:views="using:SimpleDhcp.App.Views"
         x:Class="SimpleDhcp.App.Views.SettingsWindow"
         x:DataType="vm:SettingsViewModel"
         Title="{Binding L.Settings}"
@@ -52,6 +53,8 @@
                 <TextBlock Classes="section" Text="{Binding L.SetConcurrency}"/>
                 <TextBox x:Name="ConcurrencyBox" Text="{Binding Concurrency, Mode=TwoWay}" Width="120" HorizontalAlignment="Left"/>
                 <TextBlock Classes="error small" Text="{Binding ConcurrencyError}" IsVisible="{Binding ConcurrencyError.Length}"/>
+
+                <views:StaticSettings/>
 
                 <TextBlock Classes="section" Text="{Binding L.SetReservations}"/>
                 <ItemsControl ItemsSource="{Binding Reservations}">

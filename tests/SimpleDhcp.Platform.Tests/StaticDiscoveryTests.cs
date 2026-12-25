@@ -94,6 +94,26 @@ public sealed class StaticListenTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 임대가_남은_장비가_다른_IP를_쓰면_고정_IP로_알린다()
+    {
+        var listener = await StartAsync();
+        _rig.Transport.Deliver(Rig.Packet(DhcpMessageType.Request, Sample.Server, IPAddress.Parse("192.168.100.100")));
+        await _rig.Until(() => _rig.Leases.Count == 1);
+
+        // 받은 직후에 늦게 온 옛 주소
+        listener.Deliver(Arp.Frame(Rig.Device, "192.0.2.20"));
+        Assert.Empty(await Drain(listener));
+
+        _rig.Time.Advance(TimeSpan.FromSeconds(11));
+        // 묻기만 한 것과, DHCP와 함께 쓰는 자동 사설 주소
+        listener.Deliver(Arp.Frame(Rig.Device, "0.0.0.0", "192.0.2.21"));
+        listener.Deliver(Arp.Frame(Rig.Device, "169.254.7.7"));
+        listener.Deliver(Arp.Frame(Rig.Device, "192.0.2.20"));
+        await _rig.Until(() => _rig.Found.Any(f => f.Device.Mac == Rig.Device));
+        Assert.Equal("192.0.2.20", Assert.Single(_rig.Found, f => f.Device.Mac == Rig.Device).Device.Address.ToString());
+    }
+
+    [Fact]
     public async Task 기억하는_장비_수에는_상한이_있고_한_번만_알린다()
     {
         var listener = await StartAsync();

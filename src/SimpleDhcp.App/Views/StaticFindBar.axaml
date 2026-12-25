@@ -1,0 +1,23 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SimpleDhcp.App.ViewModels"
+             x:Class="SimpleDhcp.App.Views.StaticFindBar"
+             x:DataType="vm:MainViewModel">
+    <!-- 고정 IP 장비 찾기: 단추 곁에 무엇을 하는지 적고, 아래에 진행과 결과를 보인다 -->
+    <StackPanel Spacing="4">
+        <Grid ColumnDefinitions="*,Auto">
+            <TextBlock x:Name="FindHint" Classes="muted small" Text="{Binding L.StaticFindHint}" TextWrapping="Wrap"
+                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <Button x:Name="FindButton" Grid.Column="1" Classes="outline" Content="{Binding FindButtonText}"
+                    IsEnabled="{Binding CanPressFind}" Click="Find_Click"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasFindStatus}">
+            <!-- 건너뛴 대역이 많아도 장비 목록 자리를 남긴다 -->
+            <ScrollViewer MaxHeight="52" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
+                <TextBlock x:Name="FindStatus" Classes="small" Text="{Binding FindStatusText}" TextWrapping="Wrap" Margin="0,0,12,0"/>
+            </ScrollViewer>
+            <Button Grid.Column="1" Classes="flat" Content="✕" ToolTip.Tip="{Binding L.Dismiss}" IsVisible="{Binding HasFindResult}"
+                    VerticalAlignment="Top" Margin="6,0,0,0" Click="Dismiss_Click"/>
+        </Grid>
+    </StackPanel>
+</UserControl>

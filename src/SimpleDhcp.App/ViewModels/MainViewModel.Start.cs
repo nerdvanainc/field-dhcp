@@ -128,6 +128,7 @@ public sealed partial class MainViewModel
         // 차례를 기다리는 동안 다른 어댑터가 달라졌을 수 있다
         if (Check(row, []) is not { } config) return;
         SaveRow(row, config);
+        RememberAdapter(row);
         _configs[id] = config;
         var request = new SessionRequest(id, config, KnownLeases());
         while (true)
@@ -161,6 +162,7 @@ public sealed partial class MainViewModel
                 if (CheckedRows.Count() > 1) Fail(row, AppMessage(id, "ui.start_declined"));
                 return;
             }
+            if (ask.Code == ErrorCodes.ConnectedNetwork) _onNetwork.Add(id);
             request = ask.Code == ErrorCodes.ConnectedNetwork
                 ? request with { AllowConnectedNetwork = true }
                 : request with { AllowUnverified = true };
@@ -204,6 +206,7 @@ public sealed partial class MainViewModel
     {
         _stopRequested = true;
         _queue.Clear();
+        _find?.Cancel.Cancel();
         RaiseState();
         try
         {

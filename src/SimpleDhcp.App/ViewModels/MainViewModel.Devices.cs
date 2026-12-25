@@ -50,6 +50,8 @@ public sealed partial class MainViewModel
     /// </summary>
     private string? ScanOwner(DeviceCardViewModel card)
     {
+        // 고정 IP 장비는 들은 어댑터에만 붙어 있어 대역으로 다른 어댑터를 찾지 않는다
+        if (card.IsStatic) return StaticOwner(card);
         if (card.AdapterId is { } own && StateOf(own) == SessionState.Running) return own;
         var running = _states.Where(p => p.Value == SessionState.Running).Select(p => p.Key).ToList();
         var bySubnet = card.Address is { } address
@@ -73,6 +75,7 @@ public sealed partial class MainViewModel
     {
         card.CanScan = ScanOwner(card) is not null;
         card.AdapterName = ShowNames && card.AdapterId is { } id ? NameOf(id) : "";
+        RefreshStatic(card);
         card.Refresh();
     }
 
@@ -110,7 +113,7 @@ public sealed partial class MainViewModel
     {
         if (_disposed) return;
         var now = _deps.Time.GetUtcNow();
-        foreach (var card in Devices)
+        foreach (var card in Devices.Where(c => !c.IsStatic))
         {
             var offline = card.ExpiresAt <= now;
             if (offline == card.IsOffline) continue;
@@ -132,7 +135,8 @@ public sealed partial class MainViewModel
         if (e.Lease is not { } lease) return;
         var card = Device(lease.Mac);
         // 장비가 다른 어댑터로 옮겨 간 뒤에 옛 어댑터에서 온 것
-        var stale = card?.AdapterId is { } owner && owner != adapterId;
+        // 고정 IP로 찾은 장비의 카드도 늦게 온 반납과 거절로 바꾸지 않는다
+        var stale = card is { IsStatic: true } || (card?.AdapterId is { } owner && owner != adapterId);
         switch (e.Kind)
         {
             case LeaseEventKind.Granted:
@@ -149,6 +153,7 @@ public sealed partial class MainViewModel
                     _schedule.Cancel(lease.Mac);
                     StartOver(card);
                 }
+                LeaveStatic(card);
                 card.AdapterId = adapterId;
                 Update(card, lease);
                 RefreshCard(card);
@@ -199,6 +204,7 @@ public sealed partial class MainViewModel
             if (changed) StartOver(card);
             var index = Cards.IndexOf(card);
             if (index > 0) Cards.Move(index, 0);
+            LeaveStatic(card);
         }
         card.AdapterId = adapterId;
         Update(card, lease);

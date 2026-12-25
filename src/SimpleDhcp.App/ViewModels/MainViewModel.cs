@@ -64,6 +64,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         deps.Control.Notice += OnNotice;
         deps.Control.Error += OnError;
         deps.Adapters.Changed += OnAdaptersChanged;
+        InitializeStatic();
         _expiry = deps.Time.CreateTimer(_ => deps.Post(RefreshCards), null, ExpiryCheck, ExpiryCheck);
     }
 
@@ -195,6 +196,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (changed != SessionState.Running)
         {
             StopScans(adapterId, stopped);
+            StaticStopped(adapterId, changed);
             // 시간 서버만의 문제는 멈춘 줄을 실패로 보이게 하지 않는다. 이유는 위의 목록에 남는다
             if (wasRunning) Row(adapterId)?.Errors.RemoveAll(e => TimeServerErrors.Contains(e.Code));
             _linkDown.Remove(adapterId);
@@ -289,7 +291,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ShowError(string? adapterId, SessionError error, bool alert)
     {
-        if (_disposed) return;
+        if (_disposed || TakeStaticError(adapterId, error)) return;
         if (error.Code == ErrorCodes.RestoreFailed) _restorePending = true;
         var startFailed = error.Code == ErrorCodes.TimeServiceStartFailed;
         if (startFailed)
@@ -299,7 +301,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Remove(NoticeCodes.TimeServiceStopped);
         }
         var message = new MessageViewModel(MessageKind.Error, error.Code, error.Args, L, adapterId);
-        if (Row(adapterId) is { Checked: true } row) Fail(row, message);
+        // 서버가 멈춘 뒤의 듣기와 임시 IP 문제는 줄에 남기면 시작 실패처럼 보인다
+        if (Row(adapterId) is { Checked: true } row
+            && (!StaticSideErrors.Contains(error.Code) || StateOf(row.Id) == SessionState.Running))
+            Fail(row, message);
         else Add(message);
         // 사용자가 누르지 않았는데 멈추는 경우는 창을 보고 있지 않을 수 있다
         // 시간 서비스를 되돌리지 못한 것은 중지하는 중에 생기므로 언제나 알린다
@@ -323,7 +328,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ShowNotice(string? adapterId, SessionNotice notice)
     {
-        if (_disposed) return;
+        if (_disposed || TakeStaticNotice(adapterId, notice)) return;
         switch (notice.Code)
         {
             case NoticeCodes.LinkDown:
@@ -444,6 +449,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _deps.Control.Error -= OnError;
         _deps.Adapters.Changed -= OnAdaptersChanged;
         _expiry.Dispose();
+        DisposeStatic();
         DisposeAdvice();
         DisposeDevices();
     }

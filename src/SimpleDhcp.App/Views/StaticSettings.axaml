@@ -1,0 +1,14 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SimpleDhcp.App.ViewModels"
+             x:Class="SimpleDhcp.App.Views.StaticSettings"
+             x:DataType="vm:SettingsViewModel">
+    <StackPanel Spacing="4">
+        <TextBlock Classes="section" Text="{Binding L.SetStatic}" TextWrapping="Wrap"/>
+        <TextBlock Classes="muted small" Text="{Binding L.SetStaticHint}" TextWrapping="Wrap"/>
+        <TextBox x:Name="SubnetsBox" Text="{Binding Subnets, Mode=TwoWay}" PlaceholderText="{Binding SubnetsPlaceholder}"
+                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="130" VerticalContentAlignment="Top"/>
+        <TextBlock x:Name="SubnetsTime" Classes="muted small" Text="{Binding SubnetsTime}" TextWrapping="Wrap"/>
+        <TextBlock x:Name="SubnetsError" Classes="error small" Text="{Binding SubnetsError}" IsVisible="{Binding SubnetsError.Length}"/>
+    </StackPanel>
+</UserControl>

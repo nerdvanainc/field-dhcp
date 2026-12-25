@@ -286,6 +286,21 @@ internal sealed class AppShell
 
     internal void FailDemoAdapter(string id) => ((DemoControl)_control).Failing.Add(id);
 
+    internal void FailDemoFind()
+    {
+        var demo = (DemoControl)_control;
+        demo.FindNothing = true;
+        demo.NoDevices = true;
+    }
+
+    /// <summary>데모의 훑기를 도중에 멈춰 둔다. 돌려준 것을 끝내면 이어진다.</summary>
+    internal TaskCompletionSource PauseDemoFind()
+    {
+        var pause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((DemoControl)_control).FindPause = pause.Task;
+        return pause;
+    }
+
     internal void FailDemoTimeRestart() => ((DemoControl)_control).FailTimeRestart = true;
 
     internal void ShowNoticeSample(DeviceAlert alert) => ShowAlert(alert);

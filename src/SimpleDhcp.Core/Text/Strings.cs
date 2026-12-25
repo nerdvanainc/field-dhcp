@@ -34,7 +34,7 @@ public static partial class Strings
     static Strings()
     {
         // 화면 문구는 Strings.Ui.cs, 오류와 알림 코드는 Strings.Codes.cs에 둔다
-        foreach (var (key, text) in Ui.Concat(Codes)) Table.Add(key, text);
+        foreach (var (key, text) in Ui.Concat(Codes).Concat(Static)) Table.Add(key, text);
     }
 
     public static IReadOnlyCollection<string> Keys => Table.Keys;

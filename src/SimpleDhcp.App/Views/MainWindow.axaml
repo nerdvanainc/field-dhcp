@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SimpleDhcp.App.ViewModels"
+        xmlns:views="using:SimpleDhcp.App.Views"
         x:Class="SimpleDhcp.App.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="{Binding L.AppName}"
@@ -24,7 +25,7 @@
                                 <DataTemplate x:DataType="x:String"><TextBlock Text="{Binding}"/></DataTemplate>
                             </MenuItem.ItemTemplate>
                         </MenuItem>
-                        <MenuItem Header="{Binding ReserveMenuText}" Click="Reserve_Click"/>
+                        <MenuItem Header="{Binding ReserveMenuText}" IsVisible="{Binding !IsStatic}" Click="Reserve_Click"/>
                         <MenuItem Header="{Binding L.MenuForget}" Click="Forget_Click"/>
                     </ContextMenu>
                 </Border.ContextMenu>
@@ -34,9 +35,14 @@
                         <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="26">
                             <Button x:Name="IpButton" Classes="flat ip" Content="{Binding IpText}" ToolTip.Tip="{Binding L.CopyHint}"
                                     Cursor="Hand" VerticalAlignment="Center" Click="CopyIp_Click"/>
-                            <Border Grid.Column="1" Classes="service" Margin="8,0,0,0" IsVisible="{Binding IsReserved}">
-                                <TextBlock Text="{Binding L.Reserved}"/>
-                            </Border>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Border x:Name="StaticBadge" Classes="service" Margin="8,0,0,0" IsVisible="{Binding IsStatic}">
+                                    <TextBlock Text="{Binding L.StaticBadge}"/>
+                                </Border>
+                                <Border Classes="service" Margin="8,0,0,0" IsVisible="{Binding IsReserved}">
+                                    <TextBlock Text="{Binding L.Reserved}"/>
+                                </Border>
+                            </StackPanel>
                             <Panel x:Name="AliasArea" Grid.Column="2" Margin="10,0,0,0" Background="Transparent" PointerReleased="Alias_PointerReleased">
                                 <TextBlock x:Name="AliasText" Text="{Binding Alias}" IsVisible="{Binding ShowAlias}" VerticalAlignment="Center"
                                            FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Alias}"/>
@@ -63,6 +69,7 @@
                         </Grid>
                         <TextBlock x:Name="TimeServedText" Classes="muted small" Text="{Binding TimeText}" IsVisible="{Binding HasTimeText}"
                                    TextTrimming="CharacterEllipsis"/>
+                        <views:StaticCardPanel IsVisible="{Binding IsStatic}"/>
                         <ItemsControl ItemsSource="{Binding Services}" IsVisible="{Binding HasServices}" Margin="0,3,0,-4">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
@@ -156,6 +163,7 @@
                         <Button x:Name="StopButton" Grid.Column="3" Content="{Binding L.Stop}" MinWidth="80" HorizontalContentAlignment="Center"
                                 IsVisible="{Binding CanStop}" Click="Stop_Click"/>
                     </Grid>
+                    <views:StaticFindBar IsVisible="{Binding ShowFindBar}"/>
                     <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowSubRow}">
                         <TextBlock Classes="muted small" Text="{Binding SubText}" IsVisible="{Binding SubText.Length}"
                                    VerticalAlignment="Center" TextWrapping="Wrap"/>
@@ -186,13 +194,18 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
-            <!-- 연결 진단. 고정 IP 장비 찾기 단추는 작업 5에서 NoRequest인 줄에 붙인다 -->
+            <!-- 연결 진단. 요청이 없다는 줄에는 고정 IP 장비 찾기 단추를 둔다 -->
             <Border x:Name="AdviceLine" Grid.Row="2" IsVisible="{Binding HasAdvice}">
                 <ItemsControl ItemsSource="{Binding Advices}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:AdviceItem">
                             <Border Classes="advice" Classes.info="{Binding IsInfo}">
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                    <Button x:Name="AdviceFindButton" Grid.Column="1" Classes="outline" Content="{Binding FindText}"
+                                            IsVisible="{Binding ShowFind}" ToolTip.Tip="{Binding FindHint}" Margin="8,0,0,0"
+                                            VerticalAlignment="Center" Click="AdviceFind_Click"/>
+                                </Grid>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

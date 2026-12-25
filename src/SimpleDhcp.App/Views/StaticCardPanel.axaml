@@ -1,0 +1,23 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SimpleDhcp.App.ViewModels"
+             x:Class="SimpleDhcp.App.Views.StaticCardPanel"
+             x:DataType="vm:DeviceCardViewModel">
+    <!-- 고정 IP 장비 카드에만 있는 것: 다른 IP, [연결], PC에 추가한 주소 -->
+    <StackPanel Spacing="3">
+        <SelectableTextBlock x:Name="OtherIps" FontSize="11" Foreground="{StaticResource MutedBrush}" Text="{Binding OtherAddressesText}"
+                             IsVisible="{Binding HasOtherAddresses}" TextWrapping="Wrap"/>
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2" IsVisible="{Binding ShowConnect}">
+            <Button x:Name="ConnectButton" Classes="outline" Content="{Binding L.StaticConnect}" IsEnabled="{Binding CanConnect}"
+                    ToolTip.Tip="{Binding L.StaticConnectHint}" VerticalAlignment="Center" Click="Connect_Click"/>
+            <TextBlock Classes="muted small" Text="/" VerticalAlignment="Center"/>
+            <TextBox x:Name="ConnectPrefixBox" Text="{Binding ConnectPrefix, Mode=TwoWay}" Width="44" MinWidth="0" MinHeight="0"
+                     Padding="4,1" FontSize="11" MaxLength="2" IsEnabled="{Binding CanConnect}" ToolTip.Tip="{Binding L.StaticConnectHint}"/>
+            <TextBlock Classes="muted small" Text="{Binding L.StaticConnecting}" IsVisible="{Binding IsConnecting}"
+                       VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBlock x:Name="ConnectError" Classes="error small" Text="{Binding ConnectError}" IsVisible="{Binding HasConnectError}"/>
+        <SelectableTextBlock x:Name="PcAddress" FontSize="11" Foreground="{StaticResource MutedBrush}" Text="{Binding PcAddressText}" IsVisible="{Binding HasPcAddress}"
+                             TextWrapping="Wrap"/>
+    </StackPanel>
+</UserControl>
