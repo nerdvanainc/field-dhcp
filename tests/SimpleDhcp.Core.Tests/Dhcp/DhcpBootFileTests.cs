@@ -63,6 +63,17 @@ public class DhcpBootFileTests
         => AssertNoBoot(await Send(Engine(null), Message(Discover, Mac(1))));
 
     [Fact]
+    public async Task 부팅_정보는_켜고_끌_수_있다()
+    {
+        // 세션은 69번을 실제로 연 동안에만 이름을 준다
+        var engine = Engine(null);
+        engine.SetBootFile(Name);
+        AssertBoot(await Send(engine, Message(Discover, Mac(1))));
+        engine.SetBootFile(null);
+        AssertNoBoot(await Send(engine, Message(Discover, Mac(1))));
+    }
+
+    [Fact]
     public void file_필드는_127바이트와_0이다()
     {
         var name = new string('a', 127);

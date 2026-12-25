@@ -7,7 +7,7 @@ namespace SimpleDhcp.Platform;
 /// <summary>OS별 구현을 실행 시점에 고른다. Windows와 Linux를 지원한다.</summary>
 public static class PlatformServices
 {
-    private const int ServerPort = 67, ClientPort = 68, TimePort = 123;
+    private const int ServerPort = 67, ClientPort = 68, TimePort = 123, TftpPort = 69;
     private static readonly TimeSpan OtherServerWait = TimeSpan.FromSeconds(3);
     // Linux의 pkexec는 암호를 입력하는 시간이 필요하다
     private static readonly TimeSpan HelperConnectTimeout = TimeSpan.FromMinutes(2);
@@ -30,6 +30,7 @@ public static class PlatformServices
             CreateTimeService(), CreateTimeTransport,
             CreateArpListeners(), CreateSweepProbe, CreateAddressCheck())
         {
+            CreateTftpListener = CreateTftpListener,
             PcSubnets = ReadPcSubnets,
             PcMacs = ReadPcMacs,
         });
@@ -94,6 +95,10 @@ public static class PlatformServices
 
     private static NtpTransport CreateTimeTransport(AdapterInfo adapter, IPAddress serverAddress)
         => new(new NtpTransportOptions(serverAddress, TimePort, adapter.Index,
+            OperatingSystem.IsLinux() ? adapter.Id : null));
+
+    private static TftpListener CreateTftpListener(AdapterInfo adapter, IPAddress serverAddress)
+        => new(new NtpTransportOptions(serverAddress, TftpPort, adapter.Index,
             OperatingSystem.IsLinux() ? adapter.Id : null));
 
     public static IOtherServerDetector CreateOtherServerDetector(ICommandRunner runner)

@@ -51,6 +51,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         LeaseMinutes = s.LeaseMinutes.ToString(CultureInfo.InvariantCulture);
         SendGateway = s.SendGateway;
         TimeServer = s.TimeServer;
+        _tftp = s.Tftp;
+        _tftpFolder = s.TftpFolder;
+        TftpAllowWrite = s.TftpAllowWrite;
+        _bootFile = s.BootFile;
+        // 켜 둔 폴더가 그 사이에 없어졌으면 열자마자 알린다
+        if (s.Tftp) TftpFolderError = CheckTftpFolder();
         Dns = string.Join(", ", s.Dns);
         Ports = s.Ports;
         Concurrency = s.ScanConcurrency.ToString(CultureInfo.InvariantCulture);
@@ -75,6 +81,28 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string Dns { get; set; }
     public bool TimeServer { get; set; }
     public bool ShowTimeServiceNote => _main.PausesTimeService;
+
+    private bool _tftp;
+    private string _tftpFolder, _bootFile;
+    public bool Tftp
+    {
+        get => _tftp;
+        set { if (Set(ref _tftp, value)) Raise(nameof(BootNeedsTftp)); }
+    }
+    public string TftpFolder { get => _tftpFolder; set => Set(ref _tftpFolder, value ?? ""); }
+    public bool TftpAllowWrite { get; set; }
+    public string BootFile
+    {
+        get => _bootFile;
+        set { if (Set(ref _bootFile, value ?? "")) Raise(nameof(BootNeedsTftp)); }
+    }
+    /// <summary>이름을 적었지만 TFTP가 꺼져 있어 알리지 않는다.</summary>
+    public bool BootNeedsTftp => !Tftp && BootFile.Trim().Length > 0;
+    public string TftpFolderError { get; private set; } = "";
+    public string BootFileError { get; private set; } = "";
+
+    private string CheckTftpFolder()
+        => Core.Tftp.TftpRootRules.Check(TftpFolder.Trim()) is { } code ? Strings.Get("tftp-folder." + code, L.Language) : "";
     public string Ports { get; set; }
     public string PortsHint => string.Join(",", KnownPorts.Default);
     public string Concurrency { get; set; }
@@ -123,7 +151,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         TerminalArgumentsError = TerminalCommands.Split(arguments) is not null && (arguments.Length == 0 || program.Length > 0)
             ? "" : L.ErrTerminalArgs;
 
-        var ok = new[] { PoolError, LeaseError, ConcurrencyError, DnsError, PortsError, ReservationError,
+        // 끈 상태에서는 폴더가 없어도 다른 설정을 저장할 수 있다
+        TftpFolderError = Tftp ? CheckTftpFolder() : "";
+        var boot = BootFile.Trim();
+        BootFileError = boot.Length == 0 || DhcpConfigRules.IsBootFile(boot) ? "" : Rule("boot-file");
+
+        var ok = new[] { TftpFolderError, BootFileError, PoolError, LeaseError, ConcurrencyError, DnsError, PortsError, ReservationError,
             SshUserError, TerminalProgramError, TerminalArgumentsError }.All(e => e.Length == 0);
         if (!ok)
         {
@@ -146,6 +179,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.LeaseMinutes = lease;
         s.SendGateway = SendGateway;
         s.TimeServer = TimeServer;
+        s.Tftp = Tftp;
+        s.TftpFolder = TftpFolder.Trim();
+        s.TftpAllowWrite = TftpAllowWrite;
+        s.BootFile = boot;
         s.Dns = dns.Distinct().ToList();
         s.Ports = ports;
         s.ScanConcurrency = concurrency;

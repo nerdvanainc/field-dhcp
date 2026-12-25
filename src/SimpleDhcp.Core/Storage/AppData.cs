@@ -42,6 +42,14 @@ public sealed class AppSettings
     public bool NotifySound { get; set; } = true;
     /// <summary>DHCP 서버가 동작하는 동안 시간 서버(NTP)도 켠다.</summary>
     public bool TimeServer { get; set; }
+    /// <summary>DHCP 서버가 동작하는 동안 TFTP 서버도 켠다.</summary>
+    public bool Tftp { get; set; }
+    /// <summary>TFTP로 내보내는 폴더. 쓸 수 있는지는 켤 때 다시 검사한다.</summary>
+    public string TftpFolder { get; set; } = "";
+    /// <summary>장비가 PC로 파일을 올리는 것을 허용한다.</summary>
+    public bool TftpAllowWrite { get; set; }
+    /// <summary>DHCP 응답에 넣을 부팅 파일 이름. 비어 있으면 넣지 않는다.</summary>
+    public string BootFile { get; set; } = "";
     /// <summary>SSH로 접속할 때의 사용자 이름. 비어 있으면 지정하지 않는다. 비밀번호는 저장하지 않는다.</summary>
     public string SshUser { get; set; } = "";
     /// <summary>SSH와 TELNET을 열 프로그램. 비어 있으면 자동 선택이다.</summary>

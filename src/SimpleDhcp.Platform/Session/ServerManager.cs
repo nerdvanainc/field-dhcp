@@ -37,6 +37,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     public event Action<string, IPAddress>? TimeServed;
     public event Action<string, StaticDevice>? StaticDeviceFound;
     public event Action<string, FindProgress>? FindProgressChanged;
+    public event Action<string, TftpDatagram>? TftpRequested;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -458,6 +459,7 @@ public sealed class ServerManager(SessionDependencies deps) : IServerControl
     internal void Raise(string adapterId, StaticDevice device) => Invoke(() => StaticDeviceFound?.Invoke(adapterId, device));
 
     internal void Raise(string adapterId, FindProgress progress) => Invoke(() => FindProgressChanged?.Invoke(adapterId, progress));
+    internal void Raise(string adapterId, TftpDatagram request) => Invoke(() => TftpRequested?.Invoke(adapterId, request));
 
     internal void Raise(string? adapterId, SessionNotice notice) => Invoke(() => Notice?.Invoke(adapterId, notice));
 

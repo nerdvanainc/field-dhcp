@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using SimpleDhcp.Core;
 using SimpleDhcp.Core.Arp;
 using SimpleDhcp.Core.Dhcp;
+using SimpleDhcp.Core.Tftp;
 
 namespace SimpleDhcp.Platform;
 
@@ -27,6 +28,7 @@ namespace SimpleDhcp.Platform;
 [JsonDerivedType(typeof(TimeServedMessage), "timeServed")]
 [JsonDerivedType(typeof(StaticDeviceMessage), "staticDevice")]
 [JsonDerivedType(typeof(FindProgressMessage), "findProgress")]
+[JsonDerivedType(typeof(TftpRequestMessage), "tftpRequest")]
 internal abstract record IpcMessage;
 
 /// <summary>Id는 처리가 끝났다는 reply 메시지의 ReplyTo로 돌아온다.</summary>
@@ -38,7 +40,8 @@ internal sealed record LeaseDto(string Mac, string Address, string? HostName, Da
 internal sealed record StartCommand(
     int Id, string AdapterId, string ServerAddress, int PrefixLength, string PoolFirst, string PoolLast, int LeaseSeconds,
     bool SendGateway, string[] Dns, ReservationDto[] Reservations, LeaseDto[] Leases,
-    bool AllowUnverified, bool AllowConnectedNetwork, string? BootFile = null, bool TimeServer = false) : IpcCommand(Id);
+    bool AllowUnverified, bool AllowConnectedNetwork, string? BootFile = null, bool TimeServer = false,
+    bool Tftp = false) : IpcCommand(Id);
 /// <summary>AdapterId가 null이면 모든 어댑터다.</summary>
 internal sealed record StopCommand(int Id, string? AdapterId = null) : IpcCommand(Id);
 internal sealed record SetReservationsCommand(int Id, ReservationDto[] Reservations) : IpcCommand(Id);
@@ -57,6 +60,8 @@ internal sealed record ActivityMessage(string AdapterId, string Kind, string Mac
 internal sealed record TimeServedMessage(string AdapterId, string Address) : IpcMessage;
 internal sealed record StaticDeviceMessage(string AdapterId, string Mac, string Address) : IpcMessage;
 internal sealed record FindProgressMessage(string AdapterId, int Index, int Total, string? Subnet, bool Finished) : IpcMessage;
+/// <summary>69번으로 온 첫 요청. Data는 JSON에서 base64다.</summary>
+internal sealed record TftpRequestMessage(string AdapterId, string Address, int Port, byte[] Data) : IpcMessage;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false,
@@ -80,7 +85,8 @@ internal static class IpcConvert
         var command = new StartCommand(id, request.AdapterId, config.ServerAddress.ToString(), config.PrefixLength,
             config.PoolFirst.ToString(), config.PoolLast.ToString(), (int)Math.Min(config.LeaseTime.TotalSeconds, int.MaxValue),
             config.SendGateway, config.DnsServers.Select(d => d.ToString()).ToArray(), ToDto(config.Reservations), leases,
-            request.AllowUnverified, request.AllowConnectedNetwork, config.BootFile, config.TimeServer);
+            request.AllowUnverified, request.AllowConnectedNetwork, config.BootFile, config.TimeServer,
+            config.Tftp);
         while (command.Leases.Length > 0 && LineChannel.Serialize(command).Length >= LineChannel.MaxMessage)
             command = command with { Leases = command.Leases[..(command.Leases.Length * 3 / 4)] };
         return command;
@@ -97,8 +103,15 @@ internal static class IpcConvert
         Require(c.BootFile is null || c.BootFile.Length <= MaxBootFile, "bootFile");
         var config = new DhcpServerConfig(Address(c.ServerAddress), c.PrefixLength, Address(c.PoolFirst), Address(c.PoolLast),
             TimeSpan.FromSeconds(c.LeaseSeconds), c.SendGateway, c.Dns.Select(Address).ToArray(), ToMap(c.Reservations))
-            { BootFile = c.BootFile, TimeServer = c.TimeServer };
+            { BootFile = c.BootFile, TimeServer = c.TimeServer, Tftp = c.Tftp };
         return new SessionRequest(c.AdapterId, config, c.Leases.Select(FromDto).ToArray(), c.AllowUnverified, c.AllowConnectedNetwork);
+    }
+
+    public static TftpDatagram FromMessage(TftpRequestMessage m)
+    {
+        Require(m.Data.Length <= TftpRequestGate.MaxLength, "data");
+        Require(m.Port is > 0 and <= 65535, "port");
+        return new TftpDatagram(m.Data, new IPEndPoint(Address(m.Address), m.Port));
     }
 
     public static ReservationDto[] ToDto(IReadOnlyDictionary<MacAddress, IPAddress> map)

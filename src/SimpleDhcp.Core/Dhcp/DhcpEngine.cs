@@ -33,6 +33,7 @@ public sealed class DhcpEngine
     private readonly HashSet<MacAddress> _occupiedReservations = [];
     private Dictionary<MacAddress, IPAddress> _reservations;
     private volatile bool _timeServer;
+    private volatile string? _bootFile;
 
     /// <param name="probe">주소에 응답하는 장비의 MAC. 없으면 null. 500ms를 넘기면 끊는다.</param>
     public DhcpEngine(DhcpServerConfig config, IEnumerable<Lease> known, Func<IPAddress, CancellationToken, Task<MacAddress?>> probe, TimeProvider time)
@@ -46,6 +47,7 @@ public sealed class DhcpEngine
         _poolLast = Ipv4.ToUInt(config.PoolLast);
         _reservations = new(config.Reservations);
         _timeServer = config.TimeServer;
+        _bootFile = config.BootFile;
 
         // MAC과 주소가 겹치면 늦게 만료되는 기록을 남긴다
         var addresses = new HashSet<IPAddress>();
@@ -61,6 +63,9 @@ public sealed class DhcpEngine
 
     /// <summary>시간 서버를 열거나 잃었을 때 옵션 42를 넣고 뺀다.</summary>
     public void SetTimeServer(bool enabled) => _timeServer = enabled;
+
+    /// <summary>TFTP 서버를 열거나 잃었을 때 부팅 정보를 넣고 뺀다. 이름은 설정 검사를 통과한 것이어야 한다.</summary>
+    public void SetBootFile(string? name) => _bootFile = name;
 
     public void SetReservations(IReadOnlyDictionary<MacAddress, IPAddress> reservations)
     {
@@ -261,7 +266,7 @@ public sealed class DhcpEngine
         if (_config.SendGateway) reply.Options[OptRouter] = _config.ServerAddress.GetAddressBytes();
         if (_config.DnsServers.Count > 0) reply.Options[OptDns] = _config.DnsServers.SelectMany(d => d.GetAddressBytes()).ToArray();
         if (_timeServer) reply.Options[OptTimeServer] = _config.ServerAddress.GetAddressBytes();
-        if (_config.BootFile is { } bootFile)
+        if (_bootFile is { } bootFile)
         {
             reply.SiAddr = _config.ServerAddress;
             reply.Options[OptBootServer] = Encoding.ASCII.GetBytes(_config.ServerAddress.ToString());

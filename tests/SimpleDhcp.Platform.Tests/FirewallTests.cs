@@ -56,7 +56,9 @@ public sealed class FirewallTests : IDisposable
             [
                 "SimpleDhcp-DHCP-Server", "SimpleDhcp-DHCP-Probe",
                 $"SimpleDhcp-DHCP-Server-{Sample.WinId}", $"SimpleDhcp-DHCP-Probe-{Sample.WinId}", $"SimpleDhcp-NTP-Server-{Sample.WinId}",
+                $"SimpleDhcp-TFTP-Server-{Sample.WinId}",
                 $"SimpleDhcp-DHCP-Server-{other}", $"SimpleDhcp-DHCP-Probe-{other}", $"SimpleDhcp-NTP-Server-{other}",
+                $"SimpleDhcp-TFTP-Server-{other}",
             ], Deleted(_runner));
         Assert.DoesNotContain(_runner.Calls, c => c.Contains('*'));
     }
@@ -82,6 +84,35 @@ public sealed class FirewallTests : IDisposable
         _runner.Calls.Clear();
         await firewall.CloseTimeServerAsync(Sample.WinId, default);
         Assert.Equal([$"SimpleDhcp-NTP-Server-{Sample.WinId}"], Deleted(_runner));
+    }
+
+    [Fact]
+    public async Task TFTP_규칙은_어댑터별이고_69번과_그_대역만_연다()
+    {
+        var firewall = new WindowsFirewall(_runner, Netsh, Exe);
+        Assert.Null(await firewall.OpenTftpServerAsync(Sample.Adapter(), IPAddress.Parse("192.168.101.7"), 24, default));
+        Assert.Equal(
+            [
+                $"{Netsh} advfirewall firewall delete rule name=SimpleDhcp-TFTP-Server-{Sample.WinId}",
+                $"{Netsh} advfirewall firewall add rule name=SimpleDhcp-TFTP-Server-{Sample.WinId} dir=in action=allow protocol=UDP localport=69 "
+                    + $"localip=192.168.101.7 remoteip=192.168.101.0/24 program={Exe} profile=any enable=yes",
+            ], _runner.Calls);
+        _runner.Calls.Clear();
+        await firewall.CloseTftpServerAsync(Sample.WinId, default);
+        Assert.Equal([$"SimpleDhcp-TFTP-Server-{Sample.WinId}"], Deleted(_runner));
+    }
+
+    [Fact]
+    public async Task Linux는_TFTP_허용_명령을_안내한다()
+    {
+        var conf = _dir.File("ufw.conf");
+        File.WriteAllText(conf, "ENABLED=yes");
+        _runner.Respond = (_, _) => new CommandResult(0, "", "");
+        var firewall = new LinuxFirewall(_runner, conf, "/usr/bin/systemctl");
+        var notice = await firewall.OpenTftpServerAsync(Sample.Adapter("eth0"), Sample.Server, 24, default);
+        Assert.Equal("sudo ufw allow in on eth0 from 192.168.100.0/24 to any port 69 proto udp\nsudo firewall-cmd --add-port=69/udp", notice);
+        await firewall.CloseTftpServerAsync("eth0", default);
+        Assert.All(_runner.Calls, c => Assert.Equal("/usr/bin/systemctl is-active --quiet firewalld", c));
     }
 
     [Fact]

@@ -46,6 +46,29 @@
                 <TextBlock x:Name="TimeServiceNote" Classes="muted small" Text="{Binding L.SetTimeServerNote}"
                            IsVisible="{Binding ShowTimeServiceNote}" TextWrapping="Wrap" Margin="28,0,0,0"/>
 
+                <CheckBox x:Name="TftpBox" IsChecked="{Binding Tftp, Mode=TwoWay}" Margin="0,8,0,0">
+                    <TextBlock Text="{Binding L.SetTftp}" TextWrapping="Wrap"/>
+                </CheckBox>
+                <TextBlock x:Name="TftpNote" Classes="muted small" Text="{Binding L.SetTftpNote}" TextWrapping="Wrap" Margin="28,0,0,0"/>
+                <StackPanel Margin="28,2,0,0" Spacing="4">
+                    <TextBlock Classes="muted small" Text="{Binding L.SetTftpFolder}"/>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBox x:Name="TftpFolderBox" Text="{Binding TftpFolder, Mode=TwoWay}" Margin="0,0,6,0"/>
+                        <Button x:Name="TftpBrowseButton" Grid.Column="1" Content="{Binding L.SetTftpBrowse}" Click="Browse_Click"/>
+                    </Grid>
+                    <TextBlock x:Name="TftpFolderError" Classes="error small" Text="{Binding TftpFolderError}"
+                               IsVisible="{Binding TftpFolderError.Length}" TextWrapping="Wrap"/>
+                    <CheckBox x:Name="TftpWriteBox" IsChecked="{Binding TftpAllowWrite, Mode=TwoWay}">
+                        <TextBlock Text="{Binding L.SetTftpWrite}" TextWrapping="Wrap"/>
+                    </CheckBox>
+                    <TextBlock Classes="muted small" Text="{Binding L.SetBootFile}" TextWrapping="Wrap"/>
+                    <TextBox x:Name="BootFileBox" Text="{Binding BootFile, Mode=TwoWay}" PlaceholderText="{Binding L.SetBootFileHint}"/>
+                    <TextBlock Classes="error small" Text="{Binding BootFileError}" IsVisible="{Binding BootFileError.Length}"
+                               TextWrapping="Wrap"/>
+                    <TextBlock x:Name="BootNeedsTftp" Classes="muted small" Text="{Binding L.SetBootNeedsTftp}"
+                               IsVisible="{Binding BootNeedsTftp}" TextWrapping="Wrap"/>
+                </StackPanel>
+
                 <TextBlock Classes="section" Text="{Binding L.SetPorts}" TextWrapping="Wrap"/>
                 <TextBox x:Name="PortsBox" Text="{Binding Ports, Mode=TwoWay}" PlaceholderText="{Binding PortsHint}" TextWrapping="Wrap"/>
                 <TextBlock Classes="error small" Text="{Binding PortsError}" IsVisible="{Binding PortsError.Length}"/>

@@ -33,7 +33,7 @@ internal sealed class WindowsFirewall(ICommandRunner runner, string netsh, strin
 {
     /// <summary>접두사이며, 어댑터를 나누기 전 버전이 쓰던 이름이기도 하다.</summary>
     public const string ServerRule = "SimpleDhcp-DHCP-Server", ProbeRule = "SimpleDhcp-DHCP-Probe";
-    public const string TimeRule = "SimpleDhcp-NTP-Server";
+    public const string TimeRule = "SimpleDhcp-NTP-Server", TftpRule = "SimpleDhcp-TFTP-Server";
 
     public static string RuleName(string prefix, string adapterId) => $"{prefix}-{adapterId}";
 
@@ -52,23 +52,33 @@ internal sealed class WindowsFirewall(ICommandRunner runner, string netsh, strin
         await Rule(RuleName(ProbeRule, adapterId)).RemoveAsync(c).ConfigureAwait(false);
     }
 
-    public async Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+    public Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+        => OpenForSubnetAsync(RuleName(TimeRule, a.Id), 123, serverAddress, prefix, c);
+
+    public Task CloseTimeServerAsync(string adapterId, CancellationToken c) => Rule(RuleName(TimeRule, adapterId)).RemoveAsync(c);
+
+    // 자료 전송은 화면 프로세스가 먼저 보내므로 전송 포트의 규칙은 만들지 않는다
+    public Task<string?> OpenTftpServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+        => OpenForSubnetAsync(RuleName(TftpRule, a.Id), 69, serverAddress, prefix, c);
+
+    public Task CloseTftpServerAsync(string adapterId, CancellationToken c) => Rule(RuleName(TftpRule, adapterId)).RemoveAsync(c);
+
+    /// <summary>서버 주소의 포트 하나를 그 대역에서만 받게 연다.</summary>
+    private async Task<string?> OpenForSubnetAsync(string name, int port, IPAddress serverAddress, int prefix, CancellationToken c)
     {
         var network = Ipv4.FromUInt(Ipv4.ToUInt(serverAddress) & Ipv4.Mask(prefix));
-        await Rule(RuleName(TimeRule, a.Id)).AddAsync(
-            ["localport=123", $"localip={serverAddress}",
+        await Rule(name).AddAsync(
+            [string.Create(CultureInfo.InvariantCulture, $"localport={port}"), $"localip={serverAddress}",
                 string.Create(CultureInfo.InvariantCulture, $"remoteip={network}/{prefix}"),
                 $"program={program}", "profile=any", "enable=yes"], c).ConfigureAwait(false);
         return null;
     }
 
-    public Task CloseTimeServerAsync(string adapterId, CancellationToken c) => Rule(RuleName(TimeRule, adapterId)).RemoveAsync(c);
-
     public Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c)
     {
         // netsh에는 와일드카드 삭제가 없고 출력은 언어에 따라 달라 읽을 수 없다. 이름을 만들어 하나씩 지운다
         var names = adapterIds.Distinct()
-            .SelectMany(id => new[] { RuleName(ServerRule, id), RuleName(ProbeRule, id), RuleName(TimeRule, id) })
+            .SelectMany(id => new[] { RuleName(ServerRule, id), RuleName(ProbeRule, id), RuleName(TimeRule, id), RuleName(TftpRule, id) })
             .Prepend(ProbeRule).Prepend(ServerRule);
         // netsh는 하나에 시간이 걸려 함께 돌린다
         return Task.WhenAll(names.Select(n => Rule(n).RemoveAsync(c)).ToList());

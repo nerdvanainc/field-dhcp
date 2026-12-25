@@ -56,6 +56,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var (id, state) in deps.Control.States) _states[id] = state;
         InitializeAdapters();
         InitializeDevices();
+        InitializeTftp();
 
         deps.Control.StateChanged += OnStateChanged;
         deps.Control.LeaseChanged += OnLeaseChanged;
@@ -195,8 +196,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (changed != SessionState.Running)
         {
             StopScans(adapterId, stopped);
-            // 시간 서버만의 문제는 멈춘 줄을 실패로 보이게 하지 않는다. 이유는 위의 목록에 남는다
-            if (wasRunning) Row(adapterId)?.Errors.RemoveAll(e => TimeServerErrors.Contains(e.Code));
+            // 시간 서버나 TFTP만의 문제는 멈춘 줄을 실패로 보이게 하지 않는다. 이유는 위의 목록에 남는다
+            if (wasRunning) Row(adapterId)?.Errors.RemoveAll(e => SideServerErrors.Contains(e.Code));
             _linkDown.Remove(adapterId);
             Remove(NoticeCodes.LinkDown, adapterId);
             StopAdvice(adapterId);
@@ -364,9 +365,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static bool IsTimeService(MessageViewModel message) => message.Code is NoticeCodes.TimeServiceStopped
         or NoticeCodes.TimeServiceRestarted or ErrorCodes.TimeServiceStartFailed;
 
-    private static readonly string[] TimeServerErrors =
+    /// <summary>DHCP는 동작하고 함께 켠 서버만 끈 것.</summary>
+    private static readonly string[] SideServerErrors =
     [
         ErrorCodes.TimeServiceStopFailed, ErrorCodes.TimePortInUse, ErrorCodes.TimeFirewallFailed, ErrorCodes.TimeServerFailed,
+        ErrorCodes.TftpPortInUse, ErrorCodes.TftpFirewallFailed, ErrorCodes.TftpServerFailed, ErrorCodes.TftpFolderInvalid,
     ];
 
     /// <summary>같은 어댑터의 같은 알림은 새것 하나만 둔다.</summary>
@@ -446,5 +449,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _expiry.Dispose();
         DisposeAdvice();
         DisposeDevices();
+        DisposeTftp();
     }
 }

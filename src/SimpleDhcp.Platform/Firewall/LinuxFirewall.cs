@@ -18,15 +18,23 @@ internal sealed class LinuxFirewall(ICommandRunner runner, string ufwConf, strin
 
     public Task CloseAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
 
-    public async Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+    public Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+        => GuideForSubnetAsync(a, 123, serverAddress, prefix, c);
+
+    public Task<string?> OpenTftpServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c)
+        => GuideForSubnetAsync(a, 69, serverAddress, prefix, c);
+
+    public Task CloseTftpServerAsync(string adapterId, CancellationToken c) => Task.CompletedTask;
+
+    private async Task<string?> GuideForSubnetAsync(AdapterInfo a, int port, IPAddress serverAddress, int prefix, CancellationToken c)
     {
         var network = Ipv4.FromUInt(Ipv4.ToUInt(serverAddress) & Ipv4.Mask(prefix));
         var commands = new List<string>();
         if (IsUfwEnabled())
             commands.Add(string.Create(CultureInfo.InvariantCulture,
-                $"sudo ufw allow in on {a.Id} from {network}/{prefix} to any port 123 proto udp"));
+                $"sudo ufw allow in on {a.Id} from {network}/{prefix} to any port {port} proto udp"));
         if (await IsFirewalldActiveAsync(runner, systemctl, c).ConfigureAwait(false))
-            commands.Add("sudo firewall-cmd --add-port=123/udp");
+            commands.Add(string.Create(CultureInfo.InvariantCulture, $"sudo firewall-cmd --add-port={port}/udp"));
         return commands.Count == 0 ? null : string.Join('\n', commands);
     }
 

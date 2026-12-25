@@ -94,6 +94,9 @@ public interface IFirewall
     /// <summary>시간 서버(UDP 123)를 그 대역에서만 받게 연다. 반환값은 <see cref="OpenAsync"/>와 같다.</summary>
     Task<string?> OpenTimeServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c);
     Task CloseTimeServerAsync(string adapterId, CancellationToken c);
+    /// <summary>TFTP 서버(UDP 69)를 그 대역에서만 받게 연다. 반환값은 <see cref="OpenAsync"/>와 같다.</summary>
+    Task<string?> OpenTftpServerAsync(AdapterInfo a, IPAddress serverAddress, int prefix, CancellationToken c);
+    Task CloseTftpServerAsync(string adapterId, CancellationToken c);
     /// <summary>강제 종료로 남은 규칙과 예전 이름의 규칙을 지운다. 동작 중인 서버가 없을 때만 부른다.</summary>
     Task CleanAsync(IReadOnlyList<string> adapterIds, CancellationToken c);
 }

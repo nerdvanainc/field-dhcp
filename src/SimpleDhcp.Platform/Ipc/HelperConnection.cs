@@ -11,6 +11,11 @@ internal static class HelperConnection
 {
     // 어댑터 16개의 시작과 중지가 한꺼번에 기다릴 수 있다
     private const int MaxPending = 64;
+    /// <summary>
+    /// 아직 화면에 쓰지 못한 TFTP 요청의 상한. 넘으면 버린다(장비가 다시 보낸다).
+    /// 요청이 쌓여 중지 응답과 DHCP 알림이 늦어지지 않게 한다.
+    /// </summary>
+    internal const int MaxQueuedRequests = 32;
     private static readonly TimeSpan FlushWait = TimeSpan.FromSeconds(2);
 
     public static async Task RunAsync(Stream stream, IServerControl session, CancellationToken shutdown)
@@ -28,6 +33,12 @@ internal static class HelperConnection
         session.TimeServed += (id, a) => Send(new TimeServedMessage(id, a.ToString()));
         session.StaticDeviceFound += (id, d) => Send(new StaticDeviceMessage(id, d.Mac.ToString(), d.Address.ToString()));
         session.FindProgressChanged += (id, p) => Send(new FindProgressMessage(id, p.Index, p.Total, p.Subnet, p.Finished));
+        var queued = 0;
+        session.TftpRequested += (id, r) =>
+        {
+            if (Interlocked.Increment(ref queued) > MaxQueuedRequests) Interlocked.Decrement(ref queued);
+            else Send(new TftpRequestMessage(id, r.From.Address.ToString(), r.From.Port, r.Data));
+        };
 
         using var broken = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var writer = Task.Run(async () =>
@@ -35,7 +46,10 @@ internal static class HelperConnection
             try
             {
                 await foreach (var message in outbound.Reader.ReadAllAsync().ConfigureAwait(false))
+                {
                     await channel.WriteAsync(message, CancellationToken.None).ConfigureAwait(false);
+                    if (message is TftpRequestMessage) Interlocked.Decrement(ref queued);
+                }
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {

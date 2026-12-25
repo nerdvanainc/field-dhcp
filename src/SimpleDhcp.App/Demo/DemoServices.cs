@@ -77,6 +77,10 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
     public event Action<string, LeaseEvent>? LeaseChanged;
     public event Action<string, DhcpActivity>? Activity;
     public event Action<string, IPAddress>? TimeServed;
+    /// <summary>데모는 요청을 받지 않는다. 화면 캡처는 전송 목록을 직접 채운다.</summary>
+    public event Action<string, TftpDatagram>? TftpRequested { add { } remove { } }
+    /// <summary>69번을 다른 프로그램이 쓰는 것처럼 알린다. 화면 캡처에 쓴다.</summary>
+    public bool FailTftp { get; set; }
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
     public event Action<string, StaticDevice>? StaticDeviceFound { add { } remove { } }
@@ -116,6 +120,8 @@ internal sealed class DemoControl(TimeProvider time, TimeSpan step, Func<Cancell
                 if (first) Notice?.Invoke(null, new SessionNotice(NoticeCodes.TimeServiceStopped, []));
             }
             Set(id, SessionState.Running, run);
+            if (request.Config.Tftp && FailTftp)
+                Error?.Invoke(id, new SessionError(ErrorCodes.TftpPortInUse, ["tftpd64.exe (PID 1234)"]));
         }
         catch (OperationCanceledException)
         {

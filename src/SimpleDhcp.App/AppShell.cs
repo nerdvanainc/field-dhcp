@@ -64,7 +64,12 @@ internal sealed class AppShell
         _pings = new PingWindows(_vm, _pinger, time, Post);
         _exit = new ExitFlow(() => _vm.IsActive, AskCloseAsync,
             // 권한 프로세스가 되돌리기를 마칠 때까지 화면 스레드를 막지 않고 기다린다
-            () => Task.Run(() => _control.DisposeAsync().AsTask()), time, _window.Hide, Finish);
+            () => Task.Run(async () =>
+            {
+                // 전송을 먼저 끊어 임시 파일을 지운다
+                await _vm.StopTransfersAsync();
+                await _control.DisposeAsync();
+            }), time, _window.Hide, Finish);
         _exit.ExitStarted += () =>
         {
             _pings.CloseAll();
@@ -244,7 +249,7 @@ internal sealed class AppShell
         // 로그오프가 취소되면 계속 써야 하므로 Dispose가 아니라 중지만 한다
         try
         {
-            if (!Task.Run(() => _control.StopAsync()).Wait(OsShutdownLimit))
+            if (!Task.Run(() => Task.WhenAll(_vm.StopTransfersAsync(), _control.StopAsync())).Wait(OsShutdownLimit))
                 Trace.TraceWarning("Restore did not finish before shutdown");
         }
         catch (AggregateException e)
@@ -287,6 +292,8 @@ internal sealed class AppShell
     internal void FailDemoAdapter(string id) => ((DemoControl)_control).Failing.Add(id);
 
     internal void FailDemoTimeRestart() => ((DemoControl)_control).FailTimeRestart = true;
+
+    internal void FailDemoTftp() => ((DemoControl)_control).FailTftp = true;
 
     internal void ShowNoticeSample(DeviceAlert alert) => ShowAlert(alert);
     internal NoticeWindow? Notices => _notices;

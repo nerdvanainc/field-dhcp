@@ -41,6 +41,8 @@ internal sealed class FakeControl : IServerControl
     public Task CancelFindAsync(string adapterId, CancellationToken cancel = default) => Task.CompletedTask;
     public Task<bool> ConnectStaticAsync(string adapterId, IPAddress device, int prefix = 24, CancellationToken cancel = default)
         => Task.FromResult(false);
+    public event Action<string, TftpDatagram>? TftpRequested;
+    public void Ask(string id, IPEndPoint from, byte[] data) => TftpRequested?.Invoke(id, new TftpDatagram(data, from));
 
     public void Seen(DhcpActivityKind kind, MacAddress mac) => SeenOn(AdapterId, kind, mac);
     public void SeenOn(string id, DhcpActivityKind kind, MacAddress mac) => Activity?.Invoke(id, new DhcpActivity(kind, mac));

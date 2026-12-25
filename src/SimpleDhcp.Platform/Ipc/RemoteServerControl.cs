@@ -57,6 +57,7 @@ internal sealed class RemoteServerControl(
     public event Action<string, IPAddress>? TimeServed;
     public event Action<string, StaticDevice>? StaticDeviceFound;
     public event Action<string, FindProgress>? FindProgressChanged;
+    public event Action<string, TftpDatagram>? TftpRequested;
     public event Action<string?, SessionNotice>? Notice;
     public event Action<string?, SessionError>? Error;
 
@@ -328,6 +329,9 @@ internal sealed class RemoteServerControl(
                 break;
             case FindProgressMessage progress:
                 Raise(FindProgressChanged, IpcConvert.AdapterId(progress.AdapterId), IpcConvert.ToProgress(progress));
+                break;
+            case TftpRequestMessage tftp:
+                Raise(TftpRequested, IpcConvert.AdapterId(tftp.AdapterId), IpcConvert.FromMessage(tftp));
                 break;
             case NoticeMessage notice:
                 Raise(Notice, IpcConvert.OptionalAdapterId(notice.AdapterId), new SessionNotice(notice.Code, Args(notice.Args)));

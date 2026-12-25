@@ -32,6 +32,12 @@ public sealed record DhcpServerConfig(
     /// (응답의 옵션 42).
     /// </summary>
     public bool TimeServer { get; init; }
+
+    /// <summary>
+    /// TFTP 서버(설계 13장). 세션에 69번을 열라는 뜻이다. 엔진은 이 값을 보지 않으며, 세션이 69번을 연 동안에만
+    /// <see cref="BootFile"/>을 엔진에 준다.
+    /// </summary>
+    public bool Tftp { get; init; }
 }
 
 /// <summary>장비에 준 IP. 만료된 뒤에도 같은 IP를 다시 주기 위해 기억한다.</summary>

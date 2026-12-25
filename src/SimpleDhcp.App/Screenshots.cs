@@ -1,9 +1,12 @@
+using System.Net;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using SimpleDhcp.App.Services;
 using SimpleDhcp.App.ViewModels;
 using SimpleDhcp.App.Views;
+using SimpleDhcp.Core.Tftp;
 using SimpleDhcp.Platform;
 
 namespace SimpleDhcp.App;
@@ -99,6 +102,7 @@ internal static class Screenshots
 
             await MultiAsync(shell, usb, File);
             await TimeServerAsync(shell, usb, File);
+            await TftpAsync(shell, folder, File);
 
             shell.Window.ShowExiting();
             await Settle();
@@ -210,6 +214,76 @@ internal static class Screenshots
             Save(dialog, file(name));
             dialog.Close();
         }
+    }
+
+    /// <summary>TFTP: 설정(정상, 오류), 최근 전송 목록(빈 것, 펼침, 좁은 창, 접음), 69번 사용 중.</summary>
+    private static async Task TftpAsync(AppShell shell, string folder, Func<string, string> file)
+    {
+        var vm = shell.Model;
+        void Clear()
+        {
+            foreach (var message in vm.Messages.ToList()) vm.Dismiss(message);
+        }
+        async Task Stop()
+        {
+            await vm.StopAsync();
+            await Settle();
+        }
+
+        Clear();
+        vm.Data.Settings.TimeServer = false;
+        var settings = vm.Data.Settings;
+        // 설정 창의 캡처에는 이 PC의 경로를 넣지 않는다
+        var model = new SettingsViewModel(vm) { Tftp = true, TftpFolder = @"D:\tftp", BootFile = "pxelinux.0" };
+        var window = new SettingsWindow(model) { Width = 420, Height = 1700 };
+        window.Show();
+        await Settle();
+        Save(window, file("settings-tftp"));
+        model.TftpFolder = @"\\server\share";
+        model.BootFile = "부팅.bin";
+        model.Save();
+        await Settle();
+        Save(window, file("settings-tftp-errors"));
+        window.Close();
+
+        // 실제로 있는 폴더여야 시작할 때 켠다
+        settings.Tftp = true;
+        settings.TftpFolder = Path.GetFullPath(folder);
+        shell.Window.Width = 640;
+        await vm.StartAsync();
+        await Task.Delay(3500);
+        await Settle();
+        Save(shell.Window, file("main-tftp-empty"));
+
+        TftpUpdate Sample(int id, string ip, string name, TftpTransferState state, bool write, long bytes, long? total,
+            string? error = null)
+            => new("demo-eth", 1, new TftpTransferEvent(id, state, new IPEndPoint(IPAddress.Parse(ip), 40000), write, name,
+                bytes, total, TimeSpan.FromSeconds(4), error, []));
+        vm.OnTransfer(Sample(1, "192.0.2.102", "pxelinux.cfg/01-7c-df-a1-4b-20-9c", TftpTransferState.Failed, false, 0, null,
+            "not-found"));
+        vm.OnTransfer(Sample(2, "192.0.2.101", "backup/running-config-with-a-long-name.cfg", TftpTransferState.Completed, true,
+            48_213, 48_213));
+        vm.OnTransfer(Sample(3, "192.0.2.100", "firmware.bin", TftpTransferState.Progress, false, 13_500_000, 33_554_432));
+        await Settle();
+        Save(shell.Window, file("main-tftp"));
+        shell.Window.Width = 520;
+        await Settle();
+        Save(shell.Window, file("main-tftp-narrow"));
+        vm.TransfersExpanded = false;
+        await Settle();
+        Save(shell.Window, file("main-tftp-collapsed"));
+        vm.TransfersExpanded = true;
+        await Stop();
+
+        shell.FailDemoTftp();
+        Clear();
+        shell.Window.Width = 640;
+        await vm.StartAsync();
+        await Task.Delay(1000);
+        await Settle();
+        Save(shell.Window, file("main-tftp-failed"));
+        await Stop();
+        settings.Tftp = false;
     }
 
     // 묶음 갱신과 배치, 첫 그리기가 끝날 시간을 준다
