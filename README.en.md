@@ -38,6 +38,33 @@ When a PC and a device are wired directly, without a router, there is no DHCP se
 
 Opening the program does not start DHCP. `FieldDhcp --demo` shows the window with fake devices and does not use the network.
 
+## Screens
+
+All screens are from `--demo` mode. The devices and addresses are fake.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/start-en.png" alt="Window before starting"><br><b>Before starting</b>: select adapters, set the PC address and press Start. You can select more than one.</td>
+<td width="50%" valign="top"><img src="docs/images/multi-en.png" alt="Window running on two adapters"><br><b>Several adapters</b>: each adapter serves its own subnet, and each card shows the adapter name.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/static-found-en.png" alt="Window with static IP devices found"><br><b>Finding static IP devices</b>: devices found this way are marked "Static IP".</td>
+<td width="50%" valign="top"><img src="docs/images/static-connected-en.png" alt="Window connected to a static IP device in another subnet"><br><b>Reaching another subnet</b>: Connect adds a temporary address in that subnet to the PC.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/tftp-en.png" alt="TFTP transfer list"><br><b>TFTP server</b>: progress, speed and the reason for a failure are listed at the bottom.</td>
+<td width="50%" valign="top"><img src="docs/images/time-en.png" alt="Window with the time server on"><br><b>Time server</b>: each card shows when the device last asked for the time.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/advice-en.png" alt="Connection advice"><br><b>Connection advice</b>: if a device gets no address, the window says what to check.</td>
+<td width="50%" valign="top"><img src="docs/images/notice-en.png" alt="Notification pop-ups"><br><b>Notifications</b>: shown at the bottom right when a device gets an address or the server has a problem.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/ping-en.png" alt="Ping window"><br><b>Ping</b>: response times and loss for one device.</td>
+<td width="50%" valign="top"><img src="docs/images/settings-en.png" alt="Upper part of the Settings window"><br><b>Settings</b>: address pool, lease time, time server and TFTP folder (upper part of the window).</td>
+</tr>
+</table>
+
 ## Features
 
 | Feature | Description |
@@ -99,9 +126,9 @@ As of 2026-12-25. The hardware tests used builds from before the rename (Simple 
 
 - Checked on Windows 11 with an early version of the command line test tool (`tools/DhcpCli`): adding and removing the temporary address, giving an address to one Raspberry Pi, the SSH port check, the DHCP firewall rule, refusing to start when another DHCP server is present, staying up across a link drop, and restoring after the window-side process was killed. [Records, in Korean](docs/2026-12-25/)
 - The published executables were run with `--demo` screen capture on Windows 11 and on WSL2 (Ubuntu 22.04). That WSL had no Korean font, so Korean text showed as boxes.
-- Checked on Windows 11 with the graphical program and one Raspberry Pi: starting, giving an address and showing the notice, the SSH port check, lease renewal, stopping, restoring after its processes were killed, finding and connecting to a static IP device, TFTP in both directions, and the time server. [Records, in Korean](docs/2026-12-25/)
+- Checked on Windows 11 with the graphical program and one Raspberry Pi: starting, giving an address and showing the notice, the SSH port check, lease renewal, stopping, restoring after its processes were killed, finding and connecting to a static IP device, TFTP in both directions, the time server, and recovery after a 5-second link drop. [Records, in Korean](docs/2026-12-25/)
 - Checked on a virtual LAN inside WSL2 with the test tool and real DHCP clients: granting, renewing and releasing a lease, a device reboot, restoring after a stop and after a forced kill, and refusing to start when another DHCP server is present. [Records, in Korean](docs/2026-12-25/)
-- Not yet checked: the rest of the graphical program (link drops, for example), two adapters, an actual network boot, opening terminals, and **anything on a real Linux machine**. These are covered only by automated tests (fake adapters and servers, loopback) and the demo screens.
+- Not yet checked: the rest of the graphical program, two adapters, an actual network boot, opening terminals, and **anything on a real Linux machine**. These are covered only by automated tests (fake adapters and servers, loopback) and the demo screens.
 
 ## Known limitations
 

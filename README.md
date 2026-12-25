@@ -38,6 +38,33 @@
 
 프로그램을 켜기만 해서는 DHCP가 동작하지 않습니다. `FieldDhcp --demo`는 네트워크를 쓰지 않고 가짜 장비로 화면을 보여 줍니다.
 
+## 화면
+
+모두 `--demo` 화면이며, 장비와 주소는 시연용 가짜 데이터입니다.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/start-ko.png" alt="시작 전 화면"><br><b>시작 전</b>: 어댑터를 고르고 PC IP를 정한 뒤 [시작]을 누릅니다. 여러 개를 고를 수 있습니다.</td>
+<td width="50%" valign="top"><img src="docs/images/multi-ko.png" alt="어댑터 두 개로 동작 중인 화면"><br><b>어댑터 여러 개</b>: 어댑터마다 다른 대역으로 IP를 줍니다. 카드에 어댑터 이름이 나옵니다.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/static-found-ko.png" alt="고정 IP 장비를 찾은 화면"><br><b>고정 IP 장비 찾기</b>: 찾은 장비를 "고정 IP" 표시와 함께 보여 줍니다.</td>
+<td width="50%" valign="top"><img src="docs/images/static-connected-ko.png" alt="다른 대역의 고정 IP 장비에 연결한 화면"><br><b>다른 대역의 장비에 연결</b>: [연결]을 누르면 그 대역의 임시 IP를 PC에 추가합니다.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/tftp-ko.png" alt="TFTP 전송 목록 화면"><br><b>TFTP 서버</b>: 진행률, 속도, 실패한 까닭을 아래쪽 목록에 보여 줍니다.</td>
+<td width="50%" valign="top"><img src="docs/images/time-ko.png" alt="시간 서버를 켠 화면"><br><b>시간 서버</b>: 장비가 시각을 받아 간 때를 카드에 적습니다.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/advice-ko.png" alt="연결 진단 안내 화면"><br><b>연결 진단</b>: IP를 주지 못하면 확인할 것을 목록 위에 알립니다.</td>
+<td width="50%" valign="top"><img src="docs/images/notice-ko.png" alt="알림 창"><br><b>알림 창</b>: 장비가 IP를 받거나 서버에 문제가 생기면 화면 오른쪽 아래에 나옵니다.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/ping-ko.png" alt="PING 창"><br><b>PING 창</b>: 장비별 응답 시간과 손실률을 봅니다.</td>
+<td width="50%" valign="top"><img src="docs/images/settings-ko.png" alt="설정 창 윗부분"><br><b>설정</b>: 부여 범위, 임대 시간, 시간 서버, TFTP 폴더를 정합니다(창의 윗부분).</td>
+</tr>
+</table>
+
 ## 기능
 
 | 기능 | 내용 |
@@ -99,9 +126,9 @@ UDP 67 수신, PC의 IP 추가와 삭제, Windows 방화벽 규칙, ARP 패킷 �
 
 - Windows 11에서 화면 없는 시험 도구(`tools/DhcpCli`)의 초기 버전으로 확인한 것: 임시 IP 추가와 제거, Raspberry Pi 1대에 IP 부여, SSH 포트 확인, DHCP 방화벽 규칙, 다른 DHCP 서버가 있을 때 시작 거부, 링크 끊김 뒤에도 동작 유지, 화면 쪽 프로세스를 강제 종료했을 때의 복원. [기록](docs/2026-12-25/)
 - 게시한 실행 파일은 Windows 11과 WSL2(Ubuntu 22.04)에서 `--demo` 화면 캡처까지 확인했습니다. 그 WSL에는 한글 글꼴이 없어 한글이 네모로 나왔습니다.
-- Windows 11에서 화면 프로그램으로 확인한 것(Raspberry Pi 1대): 시작, IP 부여와 알림 창, SSH 포트 확인, 임대 갱신, 중지, 프로세스 강제 종료 뒤의 복원, 고정 IP 장비 찾기와 연결, TFTP 양방향 전송, 시간 서버. [기록](docs/2026-12-25/)
+- Windows 11에서 화면 프로그램으로 확인한 것(Raspberry Pi 1대): 시작, IP 부여와 알림 창, SSH 포트 확인, 임대 갱신, 중지, 프로세스 강제 종료 뒤의 복원, 고정 IP 장비 찾기와 연결, TFTP 양방향 전송, 시간 서버, 링크가 5초 끊긴 뒤의 동작. [기록](docs/2026-12-25/)
 - WSL2 안의 가상 랜에서 시험 도구와 실제 DHCP 클라이언트로 확인한 것: 부여, 임대 갱신, 반납, 재부팅, 중지와 강제 종료 뒤의 복원, 다른 DHCP 서버가 있을 때 시작 거부. [기록](docs/2026-12-25/)
-- 아직 확인하지 않은 것: 링크가 끊긴 경우를 비롯한 화면 프로그램의 나머지 동작, 어댑터 두 개, 실제 네트워크 부팅, 터미널 열기, **Linux 실기 전체**. 이 기능들은 자동 시험(가짜 어댑터와 가짜 서버, 루프백)과 데모 화면으로만 확인했습니다. 확인 순서는 [실기 확인 절차](docs/2026-12-25/%5B03%5D_%5B사용자작업%5D_실기확인절차.md)에 있습니다.
+- 아직 확인하지 않은 것: 화면 프로그램의 나머지 동작, 어댑터 두 개, 실제 네트워크 부팅, 터미널 열기, **Linux 실기 전체**. 이 기능들은 자동 시험(가짜 어댑터와 가짜 서버, 루프백)과 데모 화면으로만 확인했습니다. 확인 순서는 [실기 확인 절차](docs/2026-12-25/%5B03%5D_%5B사용자작업%5D_실기확인절차.md)에 있습니다.
 
 ## 알려진 한계
 
