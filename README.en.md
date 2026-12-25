@@ -2,7 +2,7 @@
 
 English (this page) · 한국어: [README.md](README.md)
 
-Made and maintained by [Nerdvana Inc.](https://nerdvana.co.kr) · MIT License · [Notice](NOTICE.en.md)
+Made and maintained by [Nerdvana Inc.](https://nerdvana.co.kr) · [Product page](https://nerdvana.co.kr/en/field-dhcp/) · MIT License · [Notice](NOTICE.en.md)
 
 When a PC and a device are wired directly, without a router, there is no DHCP server and the device gets no address. This program turns the PC into a temporary DHCP server, shows the address it gave, and checks which services the device has open.
 

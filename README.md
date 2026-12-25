@@ -2,7 +2,7 @@
 
 한국어(이 페이지) · English: [README.en.md](README.en.md)
 
-제작·유지보수: [Nerdvana Inc.](https://nerdvana.co.kr) (㈜너드바나) · 라이선스 MIT · [고지](NOTICE.md)
+제작·유지보수: [Nerdvana Inc.](https://nerdvana.co.kr) (㈜너드바나) · [소개 페이지](https://nerdvana.co.kr/field-dhcp/) · 라이선스 MIT · [고지](NOTICE.md)
 
 공유기 없이 PC와 장비를 랜선으로 직접 연결하면 DHCP 서버가 없어 장비가 IP를 받지 못합니다. 이 프로그램은 PC를 임시 DHCP 서버로 만들어 장비에 IP를 주고, 준 IP를 알려 주고, 장비에 열려 있는 서비스를 확인합니다.
 
