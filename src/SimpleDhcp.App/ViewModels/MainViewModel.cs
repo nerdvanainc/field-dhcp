@@ -227,9 +227,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var entries = _deps.Restore.Load();
-            detail = string.Join(", ", entries.Select(s => s.AdapterName));
+            // 방화벽 규칙만 남은 어댑터는 이름이 파일에 없다
+            var rules = _deps.Restore.FirewallAdapters.Where(id => entries.All(s => s.AdapterId != id)).ToList();
+            detail = string.Join(", ", entries.Select(s => s.AdapterName).Concat(rules.Select(NameOf)));
             time = _deps.Restore.TimeServiceStopped;
-            addresses = entries.Count > 0 || !time;
+            addresses = entries.Count > 0 || rules.Count > 0 || !time;
         }
         catch (InvalidDataException e)
         {

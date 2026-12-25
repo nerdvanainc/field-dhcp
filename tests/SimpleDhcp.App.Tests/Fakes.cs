@@ -150,6 +150,7 @@ internal sealed class FakeRestore : IRestoreStore
     public bool HasEntry = true;
     public bool TimeServiceStopped { get; set; }
     public void SetTimeServiceStopped(bool stopped) { }
+    public IReadOnlyList<string> FirewallAdapters { get; set; } = [];
     public IDisposable? TryLock() => null;
 }
 

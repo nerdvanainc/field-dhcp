@@ -297,6 +297,37 @@ public class TimeServerTests
         Assert.True(h.Vm.CanRestore);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Offer_for_leftover_firewall_rules_names_the_adapter(bool time)
+    {
+        var h = await Ready(x =>
+        {
+            x.Restore.Exists = true;
+            x.Restore.HasEntry = false;
+            x.Restore.FirewallAdapters = ["eth"];
+            x.Restore.TimeServiceStopped = time;
+        });
+        await h.Vm.CheckRestoreAsync();
+        var offer = Assert.Single(h.Confirms);
+        Assert.Contains("Ethernet", offer.Message);
+        Assert.Contains("firewall rule", offer.Risk);
+        Assert.Equal(time, offer.Risk.Contains("Windows Time service"));
+    }
+
+    [Fact]
+    public async Task Offer_names_an_adapter_with_an_address_and_rules_once()
+    {
+        var h = await Ready(x =>
+        {
+            x.Restore.Exists = true;
+            x.Restore.FirewallAdapters = ["eth"];
+        });
+        await h.Vm.CheckRestoreAsync();
+        Assert.Equal(2, Assert.Single(h.Confirms).Message.Split("Ethernet").Length);
+    }
+
     [Fact]
     public async Task Offer_for_an_address_alone_does_not_mention_the_service()
     {

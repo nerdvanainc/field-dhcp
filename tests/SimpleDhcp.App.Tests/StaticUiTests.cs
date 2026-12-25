@@ -341,6 +341,7 @@ public class StaticUiTests
             h.Control.Hear(id, MacA, Far);
             h.Control.TellOn(id, NoticeCodes.FindSkippedOverlap, "10.0.0.0/24", "Wi-Fi");
             h.Control.TellOn(id, NoticeCodes.FindSkippedFailed, "10.0.1.0/24", "No free address");
+            h.Control.TellOn(id, NoticeCodes.FindAnswersAll, "10.0.2.0/24", "02:00:00:00:00:99");
             return Task.FromResult(true);
         });
         await h.Vm.FindAsync();
@@ -348,7 +349,9 @@ public class StaticUiTests
         Assert.Contains("10.0.0.0/24", h.Vm.FindStatusText);
         Assert.Contains("10.0.1.0/24", h.Vm.FindStatusText);
         Assert.Contains("No free address", h.Vm.FindStatusText);
-        Assert.DoesNotContain(h.Vm.Messages, m => m.Code.StartsWith("find-skipped"));
+        Assert.Contains("10.0.2.0/24", h.Vm.FindStatusText);
+        Assert.Contains("02:00:00:00:00:99", h.Vm.FindStatusText);
+        Assert.DoesNotContain(h.Vm.Messages, m => m.Code.StartsWith("find-"));
 
         await h.Vm.FindAsync();
         Assert.Contains("already found: 1", h.Vm.FindStatusText);

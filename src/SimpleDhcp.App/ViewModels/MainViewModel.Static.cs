@@ -470,7 +470,7 @@ public sealed partial class MainViewModel
     private bool TakeStaticNotice(string? adapterId, SessionNotice notice)
     {
         if (adapterId is null) return false;
-        if (notice.Code is NoticeCodes.FindSkippedOverlap or NoticeCodes.FindSkippedFailed
+        if (notice.Code is NoticeCodes.FindSkippedOverlap or NoticeCodes.FindSkippedFailed or NoticeCodes.FindAnswersAll
             && _find is { } find && find.Adapter == adapterId)
         {
             find.Problems.Add(new(adapterId, MessageKind.Notice, notice.Code, notice.Args));
